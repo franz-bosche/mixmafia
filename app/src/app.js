@@ -151,8 +151,12 @@ const Stems = {
     })();
     return this.ready;
   },
+  // si collegano sempre entrambi i canali: il ritardo del separatore resta uguale sui due deck e i beat restano allineati
   attach(ch) {
     if (!this.ok) { this.pending.push(ch); this.init(); return; }
+    for (const c of [decks.A.ch, decks.B.ch, ch]) if (c) this.attachOne(c);
+  },
+  attachOne(ch) {
     if (ch.stems) return;
     const n = new AudioWorkletNode(ctx, 'stems', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' });
     ch.entry.disconnect(); ch.entry.connect(n); n.connect(ch.input); ch.stems = n;
@@ -176,6 +180,8 @@ class Channel {
     this.hp = c.createBiquadFilter(); this.hp.type = 'highpass'; this.hp.frequency.value = 10; this.hp.Q.value = 0.9;
     // nodi dedicati all'automix (non toccano i controlli manuali)
     this.autoLow = c.createBiquadFilter(); this.autoLow.type = 'lowshelf'; this.autoLow.frequency.value = 200;
+    this.autoMid = c.createBiquadFilter(); this.autoMid.type = 'peaking'; this.autoMid.frequency.value = 1000; this.autoMid.Q.value = 0.7;
+    this.autoHi = c.createBiquadFilter(); this.autoHi.type = 'highshelf'; this.autoHi.frequency.value = 3200;
     this.autoHP = c.createBiquadFilter(); this.autoHP.type = 'highpass'; this.autoHP.frequency.value = 10;
     this.autoLP = c.createBiquadFilter(); this.autoLP.type = 'lowpass'; this.autoLP.frequency.value = 22000;
     this.autoGain = c.createGain();
@@ -192,7 +198,7 @@ class Channel {
     this.fader = c.createGain(); this.xf = c.createGain();
     this.an = c.createAnalyser(); this.an.fftSize = 1024;
     this.input.connect(this.low); this.low.connect(this.mid); this.mid.connect(this.hi); this.hi.connect(this.lp); this.lp.connect(this.hp);
-    this.hp.connect(this.autoLow); this.autoLow.connect(this.autoHP); this.autoHP.connect(this.autoLP); this.autoLP.connect(this.autoGain);
+    this.hp.connect(this.autoLow); this.autoLow.connect(this.autoMid); this.autoMid.connect(this.autoHi); this.autoHi.connect(this.autoHP); this.autoHP.connect(this.autoLP); this.autoLP.connect(this.autoGain);
     this.autoLP.connect(this.echoSend); this.echoSend.connect(this.echoDelay); this.echoDelay.connect(this.echoTone); this.echoTone.connect(this.echoFb); this.echoFb.connect(this.echoDelay); this.echoTone.connect(this.fader);
     this.autoLP.connect(this.revSend); this.revSend.connect(this.rev); this.rev.connect(this.revWet); this.revWet.connect(this.fader);
     this.fxIn.connect(this.fxHP); this.fxHP.connect(this.fader);
@@ -217,7 +223,8 @@ class Channel {
   }
   resetAuto() {
     const now = ctx.currentTime;
-    for (const p of [this.autoGain.gain, this.autoLow.gain, this.autoHP.frequency, this.autoLP.frequency, this.echoSend.gain, this.revSend.gain]) p.cancelScheduledValues(now);
+    for (const p of [this.autoGain.gain, this.autoLow.gain, this.autoMid.gain, this.autoHi.gain, this.autoHP.frequency, this.autoLP.frequency, this.echoSend.gain, this.revSend.gain]) p.cancelScheduledValues(now);
+    this.autoMid.gain.setValueAtTime(0, now); this.autoHi.gain.setValueAtTime(0, now);
     this.revSend.gain.setValueAtTime(0, now); this.fxIn.gain.cancelScheduledValues(now); this.fxIn.gain.setValueAtTime(1, now); this.fxHP.frequency.cancelScheduledValues(now); this.fxHP.frequency.setValueAtTime(10, now);
     this.autoGain.gain.setValueAtTime(1, now); this.autoLow.gain.setValueAtTime(0, now); this.autoHP.frequency.setValueAtTime(10, now); this.autoLP.frequency.setValueAtTime(22000, now);
     if (!this.manualEcho) this.echoSend.gain.setValueAtTime(0, now);
@@ -817,6 +824,8 @@ const Info = {
 const FX = [
   { id: 'bassswap', name: 'Bass swap', kind: 'blend', beats: 0, desc: 'Blend lungo con scambio dei bassi' },
   { id: 'xfilter', name: 'Filtri incrociati', kind: 'blend', beats: 0, desc: 'Il nuovo si apre dal passa-basso, il vecchio sale col passa-alto' },
+  { id: 'eqblend', name: 'EQ a tre bande', kind: 'blend', beats: 0, desc: 'Alti, medi e bassi passano uno alla volta' },
+  { id: 'vocalswap', name: 'Scambio voce', kind: 'blend', beats: 0, desc: 'Con gli stems le due voci non si sovrappongono' },
   { id: 'breakdown', name: 'Blend nel break', kind: 'blend', beats: 0, desc: 'Dissolvenza morbida nel tratto senza bassi' },
   { id: 'looproll', name: 'Loop out 4→2', kind: 'fx', beats: 0, desc: 'Il vecchio va in loop da 4 e poi da 2 beat, filtri incrociati, poi via il loop' },
   { id: 'roll', name: 'Beat roll', kind: 'fx', beats: 4, desc: 'Loop sempre più corti: 1/2, 1/4, 1/8, 1/16' },
@@ -831,7 +840,7 @@ const FX = [
 const fxById = (id) => FX.find(f => f.id === id);
 const STYLE_NAMES = Object.fromEntries(FX.map(f => [f.id, f.name]));
 const RANDOM_POOLS = {
-  near: ['bassswap', 'bassswap', 'xfilter', 'breakdown', 'looproll', 'looproll', 'roll', 'echo', 'filter'],      // BPM entro l'8%
+  near: ['bassswap', 'eqblend', 'eqblend', 'vocalswap', 'xfilter', 'breakdown', 'looproll', 'looproll', 'roll', 'echo', 'filter'],      // BPM entro l'8%
   mid: ['looproll', 'looproll', 'echo', 'brake', 'scratch', 'roll', 'tapestop', 'reverb'],                      // 8-20%
   far: ['brake', 'scratch', 'backspin', 'echo', 'tapestop', 'roll', 'reverb', 'brake', 'scratch']               // oltre il 20%
 };
@@ -899,6 +908,8 @@ const Automix = {
   async start() {
     if (!requirePro('automix')) return;
     resumeAudio();
+    // prepara gli stems per lo switch "Scambio voce" (si collegano subito, non a metà mix)
+    if (['random', 'vocalswap'].includes($('#amSwitch').value)) Stems.init().then(ok => { if (ok) Stems.attach(decks.A.ch); });
     const A_ = decks.A, B_ = decks.B;
     let lead = null, next = null;
     if (A_.playing || B_.playing) {
@@ -969,7 +980,7 @@ const Automix = {
     }
     // Set memory: 7 volte su 10 usa uno degli switch che fai tu a mano con BPM simili
     const mine = SetMemory.pick(diff, this.lastStyle); if (mine && Math.random() < 0.7) return mine;
-    const pool = (diff <= 0.08 ? RANDOM_POOLS.near : diff <= 0.2 ? RANDOM_POOLS.mid : RANDOM_POOLS.far).filter(x => x !== this.lastStyle);
+    const pool = (diff <= 0.08 ? RANDOM_POOLS.near : diff <= 0.2 ? RANDOM_POOLS.mid : RANDOM_POOLS.far).filter(x => x !== this.lastStyle && (x !== 'vocalswap' || Stems.ok));
     return pool[Math.floor(Math.random() * pool.length)];
   },
   makePlan(O, I, mode, styleSel) {
@@ -1095,8 +1106,9 @@ const Automix = {
   },
   commit(O, I, p, tPrep) {
     const now = ctx.currentTime, ci = I.ch, co = O.ch;
-    for (const pr of [ci.autoGain.gain, ci.autoLow.gain, ci.autoHP.frequency, ci.autoLP.frequency, ci.echoSend.gain, co.autoGain.gain, co.autoLow.gain, co.autoHP.frequency, co.autoLP.frequency, co.echoSend.gain, co.revSend.gain, co.fxIn.gain, co.fxHP.frequency]) pr.cancelScheduledValues(now);
+    for (const pr of [ci.autoMid.gain, ci.autoHi.gain, co.autoMid.gain, co.autoHi.gain, ci.autoGain.gain, ci.autoLow.gain, ci.autoHP.frequency, ci.autoLP.frequency, ci.echoSend.gain, co.autoGain.gain, co.autoLow.gain, co.autoHP.frequency, co.autoLP.frequency, co.echoSend.gain, co.revSend.gain, co.fxIn.gain, co.fxHP.frequency]) pr.cancelScheduledValues(now);
     ci.autoGain.gain.setValueAtTime(0, now); ci.autoLow.gain.setValueAtTime(-40, now); co.fxIn.gain.setValueAtTime(1, now);
+    for (const pr of [ci.autoMid.gain, ci.autoHi.gain, co.autoMid.gain, co.autoHi.gain]) pr.setValueAtTime(0, now);
     I.rateNow = 1; I.setRate(1); I.syncOn = false;
     const u = I.a.beatLen; // durata di un beat del nuovo brano (al suo BPM originale)
     const curve = (from, to, shape) => { const n = 64, a = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1); const y = shape === 'sin' ? Math.sin(x * Math.PI / 2) : shape === 'cos' ? Math.cos((1 - x) * Math.PI / 2) : x; a[i] = from + (to - from) * y; } return a; };
@@ -1113,7 +1125,30 @@ const Automix = {
       const L = p.L, tB = (k) => tStart + k * u, half = tB(L / 2); tEnd = tB(L);
       playI(tStart, p.inBeat);
       const bassSwap = (at) => { co.autoLow.gain.setValueAtTime(0, at - u * 0.5); co.autoLow.gain.linearRampToValueAtTime(-40, at + u * 0.25); bassIn(at); };
-      if (p.style === 'bassswap') {
+      if (p.style === 'vocalswap' && !Stems.ok) p.style = 'bassswap';
+      const eqSwap = (pi, po, at, w) => { pi.setValueAtTime(-30, Math.max(now, at - w)); pi.linearRampToValueAtTime(0, at + w * 0.2); po.setValueAtTime(0, Math.max(now, at - w * 0.2)); po.linearRampToValueAtTime(-30, at + w); };
+      if (p.style === 'eqblend') {
+        // EQ a tre bande: il nuovo entra con i soli alti, poi si scambiano i medi, poi i bassi, infine escono gli alti del vecchio
+        ci.autoMid.gain.setValueAtTime(-30, now); ci.autoHi.gain.setValueAtTime(0, now);
+        ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, tB(L / 4) - tStart);
+        eqSwap(ci.autoMid.gain, co.autoMid.gain, tB(L * 0.375), u * 2);
+        bassSwap(half);
+        co.autoHi.gain.setValueAtTime(0, tB(L * 0.65)); co.autoHi.gain.linearRampToValueAtTime(-24, tB(L * 0.9));
+        co.autoGain.gain.setValueAtTime(1, tB(L * 0.75)); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(L * 0.75), tEnd - tB(L * 0.75));
+      } else if (p.style === 'vocalswap') {
+        // scambio voce (stems): durante il blend si sente solo la voce di un brano alla volta
+        Stems.attach(co); Stems.attach(ci);
+        const at = (t, fn) => setTimeout(fn, Math.max(0, (t - ctx.currentTime) * 1000));
+        ci.setStems(0, 1);
+        at(tStart - u, () => co.setStems(1, 1));
+        ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, half - tStart - 0.01);
+        bassSwap(half);
+        at(half - u, () => co.setStems(0, 1));          // il vecchio perde la voce prima dello scambio dei bassi
+        at(tB(L * 0.75) - u * 0.5, () => ci.setStems(1, 1)); // la voce del nuovo entra nell'ultimo quarto
+        co.autoGain.gain.setValueAtTime(1, tB(L * 0.7)); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(L * 0.7), tEnd - tB(L * 0.7));
+        co.autoHP.frequency.setValueAtTime(10, tB(L * 0.6)); co.autoHP.frequency.exponentialRampToValueAtTime(250, tEnd);
+        this._stemsRestore = [co, ci];
+      } else if (p.style === 'bassswap') {
         ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, half - tStart - 0.01);
         bassSwap(half);
         // il vecchio resta più a lungo, poi esce con un filtro leggero
@@ -1305,6 +1340,7 @@ const Automix = {
     const tr = this.trans, { O, I } = tr; this.trans = null;
     // il brano uscito torna subito al suo BPM originale (con echo e reverb dopo la coda)
     this.lead = I;
+    if (this._stemsRestore) { const [a, b] = this._stemsRestore; this._stemsRestore = null; b.setStems(1, 1); setTimeout(() => a.setStems(1, 1), 1500); }
     const restore = () => { if (this.lead !== O) { O.stop(); O.ch.resetAuto(); O.rateNow = 1; O.setRate(1); updateDeckUI(O); } };
     if (tr.tail) { O.ch.autoGain.gain.setValueAtTime(0, ctx.currentTime); setTimeout(restore, tr.tail * 1000); } else restore();
     for (const p of [I.ch.autoGain.gain, I.ch.autoLow.gain, I.ch.autoHP.frequency, I.ch.autoLP.frequency]) p.cancelScheduledValues(ctx.currentTime);
@@ -1565,6 +1601,23 @@ const LiveMash = {
   ui() { for (const b of $$('.livemash')) { b.classList.toggle('on', this.on); const l = b.querySelector('.lbl'); if (l) l.textContent = this.on ? 'Chiudi mashup live' : 'Mashup live'; } }
 };
 
+
+// pannello "mix in corso" al centro delle waveform
+const MixHud = {
+  el: null,
+  tick() {
+    const el = this.el || (this.el = { box: $('#mixHud'), dir: $('#mixHud .mh-dir'), name: $('#mixHud .mh-name'), ph: $('#mixHud .mh-phase'), bar: $('#mixHud .mh-bar b') });
+    if (!el.box) return;
+    const tr = Automix.trans;
+    if (!tr || !ctx) { if (!el.box.hidden) el.box.hidden = true; return; }
+    if (el.box.hidden) { el.box.hidden = false; el.dir.textContent = `${tr.O.id} → ${tr.I.id}`; el.dir.classList.toggle('ba', tr.O.id === 'B'); el.name.textContent = STYLE_NAMES[tr.style] || ''; if (tr.ib) el.name.textContent += ' · intro'; }
+    const now = ctx.currentTime, span = Math.max(0.1, tr.tEnd - tr.tPrep), k = clamp((now - tr.tPrep) / span, 0, 1);
+    const toEnd = Math.max(0, Math.ceil((tr.tEnd - now) / tr.bd));
+    const txt = now < tr.tStart ? `parte tra ${Math.max(0, Math.ceil((tr.tStart - now) / tr.bd))}` : toEnd > 0 ? `${toEnd} beat` : 'drop';
+    if (el.ph._v !== txt) { el.ph._v = txt; el.ph.textContent = txt; }
+    el.bar.style.transform = `scaleX(${k.toFixed(3)})`;
+  }
+};
 // ---------- Consigli: un bordo leggero che scorre attorno al comando che "ci starebbe" adesso ----------
 const Coach = {
   on: localStorage.getItem('mmCoach') !== '0', el: null, why: '', t: 0,
@@ -1915,7 +1968,7 @@ function init() {
       }
       if (frame % 3 === 0) rangeFills();
       if (frame % 2 === 0) SegInd.tick();
-      Coach.tick(); SetMemory.tick();
+      Coach.tick(); SetMemory.tick(); MixHud.tick();
     }
     requestAnimationFrame(loop);
   };

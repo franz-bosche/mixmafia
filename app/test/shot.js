@@ -1,0 +1,12 @@
+const puppeteer=require('puppeteer-core');const path=require('path');
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+const p=await b.newPage(); await p.setViewport({width:1440,height:900});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='error'||m.type()==='warning')errs.push(m.text())});
+await p.goto('file://'+path.resolve('../dist/index.html'));
+const inp=await p.$('#fileInput'); await inp.uploadFile(...[0,1,3,4,5,6,7].map(i=>path.resolve(`t${i}.wav`)));
+await p.waitForFunction(()=>__dj.lib.tracks.every(t=>t.status==='pronto')&&__dj.lib.tracks.length===7,{timeout:90000});
+await p.click('#libBody tr:nth-child(6) button[data-act="A"]'); await p.click('#libBody tr:nth-child(7) button[data-act="B"]');
+await new Promise(r=>setTimeout(r,1500)); await p.click('#deckA .play'); await new Promise(r=>setTimeout(r,800));
+await p.click('.tabs button[data-tab="fx"]');
+await p.screenshot({path:'L1.png'});
+await p.click('#viewSeg button[data-view="browse"]'); await new Promise(r=>setTimeout(r,300)); await p.screenshot({path:'L2.png'});
+console.log(errs);await b.close();})();

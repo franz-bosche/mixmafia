@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="it"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Il tuo account · MixMafia</title>
+<link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css">
+</head><body>
+<div class="wrap">
+  <nav><a href="/"><img src="/logo.svg" alt="MixMafia"></a><span class="name">MixMafia</span><span class="sp"></span><button id="logout" class="btn ghost sm hidden">Esci</button></nav>
+
+  <!-- accesso / iscrizione -->
+  <section id="auth" class="box card hidden">
+    <h2 id="authTitle">Accedi</h2>
+    <p class="small" id="authSub">Bentornato.</p>
+    <button id="google" class="btn ghost" style="width:100%;margin-top:14px">Continua con Google</button>
+    <div class="or">oppure con email</div>
+    <form id="authForm">
+      <label for="email">Email</label><input id="email" type="email" autocomplete="email" required>
+      <label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" minlength="8" required>
+      <div class="row"><button class="btn grad" id="authBtn" type="submit">Accedi</button></div>
+    </form>
+    <p class="small" style="margin-top:16px"><a href="#" id="switch">Non hai un account? Iscriviti e prova Pro 30 giorni</a> · <a href="#" id="forgot">Password dimenticata</a></p>
+    <div class="msg" id="authMsg"></div>
+  </section>
+
+  <!-- area personale -->
+  <section id="me" class="box hidden">
+    <div class="card">
+      <div style="display:flex;align-items:center;gap:10px"><h2 style="flex:1">Il tuo piano</h2><span id="planBadge" class="badge">…</span></div>
+      <p id="planText" class="small"></p>
+      <div class="row"><button id="billBtn" class="btn grad hidden"></button></div>
+      <p id="billNote" class="small"></p>
+    </div>
+    <div class="card" style="margin-top:18px">
+      <h3>Usa MixMafia</h3>
+      <div class="dl">
+        <a id="dlWin" class="btn" href="#">Scarica per Windows (.exe)</a>
+        <button id="openWeb" class="btn ghost">Apri il web player</button>
+      </div>
+      <p class="small" style="margin-top:14px">Al primo avvio l'app ti mostra un codice: confermalo qui e resta collegata al tuo account (fino a 3 computer). Il web player funziona in Chrome o Edge ed è un po' meno reattivo dell'app.</p>
+    </div>
+    <p class="small" style="text-align:center;margin-top:18px" id="who"></p>
+    <div class="msg" id="meMsg"></div>
+  </section>
+</div>
+<script type="module" src="/account.js"></script>
+</body></html>

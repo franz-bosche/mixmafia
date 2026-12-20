@@ -1,0 +1,252 @@
+// ======================= Richieste del pubblico via QR =======================
+// Inserito da build.js dentro app.js (insieme a MIDI), quindi vede lib, decks, Automix, compat, trackView, toast...
+// Non modifica app.js: aggiunge da solo la scheda "Richieste" dopo init().
+// Server: mixmafia-site/api/requests.js. Pagina per il pubblico: SITO/r/CODICE.
+const Requests = (() => {
+  const API = /*__MM_REQ_API__*/'';
+  const K = { sess: 'mm_req_session', title: 'mm_req_title' };
+  const POLL_MS = 5000;
+  const api = () => (localStorage.getItem('mm_req_api') || API || '').replace(/\/$/, '');
+  let S = null;            // { code, dj_key, url, title, paused }
+  let reqs = [];           // richieste dal server
+  let timer = null, lastErr = '', seenNew = new Set(), libSig = '';
+  const matchCache = new Map();
+  PLAN.PRO_FEATURES.includes('requests') || PLAN.PRO_FEATURES.push('requests');
+
+  // ---------- server ----------
+  async function call(action, data, auth) {
+    const r = await fetch(api() + '/api/requests', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(auth ? { authorization: 'Bearer ' + auth } : {}) },
+      body: JSON.stringify({ action, ...data }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || 'Errore ' + r.status), { status: r.status, closed: j.closed });
+    return j;
+  }
+
+  // ---------- abbinamento con la libreria ----------
+  const STOP = new Set(['the', 'a', 'il', 'la', 'lo', 'le', 'i', 'gli', 'el', 'los', 'las', 'de', 'di', 'and', 'e', 'y', 'feat', 'ft', 'featuring', 'vs', 'x', 'con', 'with', 'original', 'mix', 'radio', 'edit', 'extended', 'version', 'official', 'video', 'audio', 'lyrics', 'remastered', 'clean', 'dirty']);
+  const toks = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/&/g, ' ').replace(/[^a-z0-9]+/g, ' ').split(' ').filter((w) => w && !STOP.has(w));
+  function near(a, b) {                     // stesse parole, tollera un errore di battitura nelle parole lunghe
+    if (a === b) return true;
+    if (Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, e = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      if (++e > 1) return false;
+      if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+    }
+    return e + (a.length - i) + (b.length - j) <= 1;
+  }
+  function cover(q, pool) { if (!q.length) return 0; let n = 0; for (const w of q) if (pool.some((p) => near(w, p))) n++; return n / q.length; }
+  function matchScore(r, t) {
+    const rt = toks(r.title), ra = toks(r.artist);
+    const tt = toks(t.title), ta = toks(t.artist);
+    if (!rt.length) return 0;
+    const all = tt.concat(ta);                                   // a volte l'artista è nel titolo (nome file)
+    const tS = Math.min(cover(rt, all), (cover(tt, rt.concat(ra)) + cover(rt, tt)) / 2 + 0.25);
+    if (tS < 0.6) return 0;
+    if (!ra.length) return tS * 0.92;
+    const aS = cover(ra, all);
+    return 0.72 * tS + 0.28 * aS;
+  }
+  function bestMatch(r) {
+    const sig = libSig + '|' + r.title + '|' + r.artist;
+    if (matchCache.has(r.id) && matchCache.get(r.id).sig === sig) return matchCache.get(r.id).m;
+    let best = null, bs = 0;
+    for (const t of lib.tracks) { const s = matchScore(r, t); if (s > bs) { bs = s; best = t; } }
+    const m = bs >= 0.62 ? { t: best, s: bs } : null;
+    matchCache.set(r.id, { sig, m });
+    return m;
+  }
+
+  // brano "in onda": quello che guida l'automix, altrimenti il deck che suona più forte
+  function onAir() {
+    if (Automix.on && Automix.lead && Automix.lead.track) return Automix.lead.track;
+    const p = [decks.A, decks.B].filter((d) => d.playing && d.track);
+    if (p.length === 1) return p[0].track;
+    if (p.length === 2) { const x = +$('#xfader').value; return (x > 0.5 ? p[1] : p[0]).track; }
+    return (focusDeck && focusDeck.track) || null;
+  }
+
+  // classifica: adatte adesso / in libreria ma non ora / non in libreria
+  function classify() {
+    const cur = onAir(), cv = cur && cur.a ? trackView(cur) : null;
+    const out = { now: [], later: [], missing: [], done: [] };
+    for (const r of reqs) {
+      if (r.status === 'played' || r.status === 'rejected') { out.done.push({ r }); continue; }
+      const m = bestMatch(r);
+      if (!m) { out.missing.push({ r }); continue; }
+      const t = m.t;
+      if (!cv || !t.a || t === cur) { out.later.push({ r, t, why: !t.a ? 'in analisi' : t === cur ? 'in onda adesso' : 'nessun brano in onda' }); continue; }
+      const c = compat(cv, trackView(t));
+      const fit = c.bpmDiff <= 0.08 && c.key.s >= 0.4;
+      const why = (c.bpmDiff > 0.08 ? 'BPM lontano (' + trackBpm(t).toFixed(0) + ' vs ' + cv.bpm.toFixed(0) + ')' : '') + (c.bpmDiff > 0.08 && c.key.s < 0.4 ? ' · ' : '') + (c.key.s < 0.4 ? 'tonalità ' + c.key.label : '');
+      (fit ? out.now : out.later).push({ r, t, c, why: fit ? c.key.label : why });
+    }
+    const rank = (x) => (x.c ? x.c.score : 0) * 2 + Math.log2(1 + (x.r.votes || 1)) + (x.r.status === 'queued' ? -5 : 0);
+    out.now.sort((a, b) => rank(b) - rank(a));
+    out.later.sort((a, b) => (b.r.votes - a.r.votes) || (rank(b) - rank(a)));
+    out.missing.sort((a, b) => b.r.votes - a.r.votes);
+    return out;
+  }
+
+  // ---------- QR ----------
+  function qrSvg(text, px = 4, margin = 3) {
+    const q = qrcode(0, 'M'); q.addData(text); q.make();
+    const n = q.getModuleCount(), size = (n + margin * 2) * px;
+    let d = '';
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${(x + margin) * px} ${(y + margin) * px}h${px}v${px}h-${px}z`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+  }
+  function bigQr() {
+    if (!S) return;
+    const ov = document.createElement('div');
+    ov.className = 'overlay rq-big';
+    ov.innerHTML = `<div class="rq-bigbox"><div class="rq-bigt">Chiedi un brano al DJ</div><div class="rq-bigqr">${qrSvg(S.url, 10, 2)}</div><div class="rq-bigurl">${escapeHtml(S.url.replace(/^https?:\/\//, ''))}</div><div class="hint">Inquadra con la fotocamera · clic o Esc per chiudere</div></div>`;
+    const close = () => { ov.remove(); document.removeEventListener('keydown', esc, true); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    ov.onclick = close; document.addEventListener('keydown', esc, true);
+    document.body.appendChild(ov);
+  }
+
+  // ---------- interfaccia ----------
+  let body, tabBtn;
+  function setupTab() {
+    const tabs = $('.sidepanel .tabs'); if (!tabs) return;
+    tabBtn = document.createElement('button'); tabBtn.dataset.tab = 'requests'; tabBtn.title = 'Richieste'; tabBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3M21 14v.01M14 21h7v-4"/></svg><span class="tl">Richieste</span><span class="rq-badge" hidden></span>';
+    tabs.insertBefore(tabBtn, tabs.querySelector('[data-tab="info"]'));
+    body = document.createElement('div'); body.className = 'tabbody'; body.id = 'tab-requests'; body.hidden = true;
+    $('#tab-mashup').after(body);
+    tabBtn.onclick = () => { showTab('requests'); seenNew = new Set(reqs.filter((r) => r.status === 'new').map((r) => r.id)); badge(); render(); };
+    body.addEventListener('click', onClick);
+  }
+  const visible = () => body && !body.hidden;
+  function badge() {
+    if (!tabBtn) return;
+    const n = reqs.filter((r) => r.status === 'new' && !seenNew.has(r.id)).length;
+    const b = tabBtn.querySelector('.rq-badge'); b.hidden = !n || visible(); b.textContent = n;
+  }
+
+  function render() {
+    if (!body) return;
+    if (!S) {
+      body.innerHTML = `<div class="rq-intro"><b>Richieste del pubblico</b><div class="hint">Apri le richieste e mostra il QR: chi è in pista chiede i brani dal telefono, senza app né account. Qui vedi per prime quelle che hai in libreria e che stanno bene con il brano in onda.</div></div>
+        <input id="rqTitle" class="rq-input" maxlength="60" placeholder="Nome della serata (facoltativo)" value="${escapeHtml(localStorage.getItem(K.title) || '')}">
+        <button class="primary" data-rq="open">Apri le richieste</button>
+        ${!api() ? '<div class="hint warn">Funziona con la versione online di MixMafia (serve il server per ricevere le richieste dal telefono).</div>' : ''}
+        ${lastErr ? `<div class="hint warn">${escapeHtml(lastErr)}</div>` : ''}`;
+      return;
+    }
+    const g = classify();
+    const item = (x, kind) => {
+      const r = x.r, t = x.t;
+      const pct = x.c ? Math.round(x.c.score * 100) : null;
+      const meta = t ? `${t.a ? trackBpm(t).toFixed(1) + ' BPM · ' + keyChip(t.a.key.camelotNum, t.a.key.camelotLetter) : ''} <span class="hint">${escapeHtml(x.why || '')}</span>` : '<span class="hint">non in libreria</span>';
+      const lib_ = t && (t.title !== r.title || t.artist !== r.artist) ? `<div class="hint">→ ${escapeHtml(t.artist ? t.artist + ' – ' : '')}${escapeHtml(t.title)}</div>` : '';
+      const st = r.status === 'queued' ? '<span class="tag t">IN CODA</span> ' : r.status === 'played' ? '<span class="tag t">SUONATA</span> ' : r.status === 'rejected' ? '<span class="tag">SCARTATA</span> ' : '';
+      const btns = kind === 'done' ? `<button data-rq="new" data-id="${r.id}" title="Rimetti tra le richieste">↺</button>`
+        : (t ? `<button data-rq="queue" data-id="${r.id}" title="Aggiungi alla coda dell'Automix">+Q</button><button data-rq="A" data-id="${r.id}" title="Carica sul deck A">A</button><button data-rq="B" data-id="${r.id}" title="Carica sul deck B">B</button>` : `<button data-rq="find" data-id="${r.id}" title="Cerca in libreria">Cerca</button>`)
+          + `<button data-rq="played" data-id="${r.id}" title="Segna come suonata">✓</button><button data-rq="rejected" data-id="${r.id}" title="Scarta (il pubblico vede &quot;Non stasera&quot;)">✕</button>`;
+      return `<div class="sug rq-item${kind === 'done' ? ' rq-done' : ''}">${pct != null ? `<div class="score" title="Compatibilità con il brano in onda" style="background:${pct > 85 ? '#123d2a' : pct > 70 ? '#2c2a10' : '#262b38'}">${pct}<small>%</small></div>` : `<div class="score rq-votes" title="Voti del pubblico">${r.votes}<small>♥</small></div>`}
+        <div class="t"><div>${st}<b>${escapeHtml(r.title)}</b>${r.artist ? ' <span class="hint">' + escapeHtml(r.artist) + '</span>' : ''}${pct != null && r.votes > 1 ? ` <span class="tag m">${r.votes} voti</span>` : ''}</div>
+        <div class="mdata">${meta}${r.name ? ` · <span class="hint">da ${escapeHtml(r.name)}</span>` : ''}</div>${lib_}</div><div class="rq-acts">${btns}</div></div>`;
+    };
+    const sec = (title, list, kind, empty) => `<div class="rq-sec"><div class="rq-h">${title} <span>${list.length}</span></div>${list.length ? list.map((x) => item(x, kind)).join('') : empty ? `<div class="hint">${empty}</div>` : ''}</div>`;
+    const cur = onAir();
+    body.innerHTML = `<div class="rq-head"><div class="rq-qr" data-rq="big" title="Mostra il QR a schermo intero">${qrSvg(S.url, 3, 2)}</div>
+        <div class="rq-info"><b>${escapeHtml(S.title || 'Richieste aperte')}</b><div class="rq-url">${escapeHtml(S.url.replace(/^https?:\/\//, ''))}</div>
+        <div class="rq-btns"><button data-rq="big">Schermo intero</button><button data-rq="pause">${S.paused ? 'Riapri' : 'Pausa'}</button><button class="ghost" data-rq="close">Chiudi</button></div></div></div>
+      ${S.paused ? '<div class="hint warn">In pausa: il pubblico non può inviare nuove richieste.</div>' : ''}
+      ${lastErr ? `<div class="hint warn">${escapeHtml(lastErr)}</div>` : ''}
+      <div class="hint">${cur ? 'In onda: <b>' + escapeHtml(cur.title) + '</b>' : 'Nessun brano in onda: la compatibilità si calcola quando suoni un brano.'}</div>
+      ${sec('Adatte adesso', g.now, 'now', reqs.length ? 'Nessuna richiesta compatibile con il brano in onda.' : 'Ancora nessuna richiesta. Mostra il QR al pubblico.')}
+      ${g.later.length ? sec('In libreria, più avanti', g.later, 'later') : ''}
+      ${g.missing.length ? sec('Non in libreria', g.missing, 'missing') : ''}
+      ${g.done.length ? `<details class="rq-sec"><summary class="rq-h">Suonate e scartate <span>${g.done.length}</span></summary>${g.done.map((x) => item(x, 'done')).join('')}</details>` : ''}`;
+  }
+
+  async function mark(r, status) {
+    const prev = r.status; r.status = status; render();
+    try { await call('mark', { dj_key: S.dj_key, id: r.id, status }); } catch (e) { r.status = prev; toast(e.message); render(); }
+  }
+
+  async function onClick(e) {
+    const b = e.target.closest('[data-rq]'); if (!b) return;
+    const a = b.dataset.rq, r = reqs.find((x) => x.id === b.dataset.id);
+    if (a === 'open') return open();
+    if (a === 'big') return bigQr();
+    if (a === 'close') return close();
+    if (a === 'pause') { try { const j = await call('pause', { dj_key: S.dj_key, paused: !S.paused }); S.paused = j.paused; save(); render(); } catch (err) { toast(err.message); } return; }
+    if (!r) return;
+    const m = bestMatch(r);
+    if (a === 'queue' && m) { Automix.add(m.t); toast('In coda Automix: ' + m.t.title); return mark(r, 'queued'); }
+    if ((a === 'A' || a === 'B') && m) {
+      const d = decks[a];
+      if (d.playing) return toast('Il deck ' + a + ' sta suonando');
+      await d.load(m.t); setFocusDeck(d); return mark(r, 'queued');
+    }
+    if (a === 'find') { const s = $('#search'); s.value = r.title; lib.q = r.title; renderLibrary(); s.focus(); return; }
+    if (a === 'played' || a === 'rejected' || a === 'new') return mark(r, a);
+  }
+
+  // ---------- serata ----------
+  function save() { if (S) localStorage.setItem(K.sess, JSON.stringify(S)); else localStorage.removeItem(K.sess); }
+  async function open() {
+    if (!requirePro('requests')) return;
+    const dev = localStorage.getItem('mm_device');
+    const title = ($('#rqTitle') && $('#rqTitle').value.trim()) || '';
+    localStorage.setItem(K.title, title);
+    if (!api()) { lastErr = 'Server MixMafia non configurato in questa versione.'; return render(); }
+    if (!dev) { lastErr = 'Collega prima l\'app al tuo account MixMafia (pulsante Accedi in alto).'; return render(); }
+    try {
+      const j = await call('open', { title }, dev);
+      S = { code: j.code, dj_key: j.dj_key, url: j.url, title: title || 'Richieste al DJ', paused: false };
+      reqs = []; seenNew = new Set(); lastErr = ''; save(); render(); start();
+    } catch (e) { lastErr = e.message; render(); }
+  }
+  async function close() {
+    if (!S) return;
+    try { await call('close', { dj_key: S.dj_key }); } catch { /* già chiusa o offline: la chiudiamo comunque qui */ }
+    S = null; reqs = []; save(); stop(); render(); badge();
+  }
+  async function poll() {
+    if (!S) return;
+    try {
+      const j = await call('list', { dj_key: S.dj_key });
+      reqs = j.requests || []; S.paused = !!j.paused; lastErr = '';
+      autoPlayed();
+    } catch (e) {
+      if (e.status === 404 || e.status === 410) { S = null; reqs = []; save(); stop(); lastErr = 'La serata è stata chiusa.'; }
+      else lastErr = 'Connessione assente, riprovo…';
+    }
+    libSig = lib.tracks.length + ':' + lib.tracks.filter((t) => t.a).length;
+    badge();
+    if (visible()) { const a = document.activeElement; if (!(a && body.contains(a) && a.tagName === 'INPUT')) render(); }
+  }
+  // quando un brano richiesto va in onda lo segna "suonata": il pubblico lo vede sul telefono
+  const onAirSince = new Map();
+  function autoPlayed() {
+    const now = Date.now(), playing = new Set([decks.A, decks.B].filter((d) => d.playing && d.track).map((d) => d.track.id));
+    for (const r of reqs) {
+      if (r.status !== 'new' && r.status !== 'queued') continue;
+      const m = bestMatch(r); if (!m) continue;
+      if (playing.has(m.t.id) && m.t === onAir()) {
+        if (!onAirSince.has(r.id)) onAirSince.set(r.id, now);
+        else if (now - onAirSince.get(r.id) > 20000) { onAirSince.delete(r.id); mark(r, 'played'); }
+      } else onAirSince.delete(r.id);
+    }
+  }
+  function start() { stop(); poll(); timer = setInterval(poll, POLL_MS); }
+  function stop() { clearInterval(timer); timer = null; }
+
+  function init() {
+    setupTab();
+    try { S = JSON.parse(localStorage.getItem(K.sess) || 'null'); } catch { S = null; }
+    render();
+    if (S) start();
+  }
+  return { init, get state() { return { session: S, requests: reqs }; }, classify, matchScore, poll, onAir };
+})();
+queueMicrotask(() => { Requests.init(); if (window.__dj) window.__dj.Requests = Requests; });

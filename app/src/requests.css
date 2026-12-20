@@ -1,0 +1,26 @@
+/* Richieste del pubblico (src/requests.js) */
+.tabs .rq-badge{display:inline-block;min-width:16px;height:16px;line-height:16px;margin-left:5px;padding:0 4px;border-radius:8px;background:var(--bad);color:#fff;font-size:10px;font-weight:700;vertical-align:1px}
+.rq-intro{display:flex;flex-direction:column;gap:6px}
+.rq-input{width:100%;padding:8px 10px;border-radius:var(--r-sm);border:1px solid var(--line2);background:var(--glass2);color:var(--text);font:inherit;font-size:13px}
+.rq-head{display:flex;gap:12px;align-items:center}
+.rq-qr{width:92px;height:92px;flex:none;border-radius:10px;overflow:hidden;cursor:zoom-in;background:#fff}
+.rq-qr svg{width:100%;height:100%;display:block}
+.rq-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.rq-url{font:600 12px/1.3 ui-monospace,Menlo,Consolas,monospace;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rq-btns{display:flex;gap:4px;flex-wrap:wrap}.rq-btns button{font-size:11px;padding:3px 8px}
+.rq-sec{display:flex;flex-direction:column;gap:4px}
+.rq-h{font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--dim);margin-top:4px;cursor:default}
+.rq-h span{color:var(--faint);margin-left:4px}
+details.rq-sec summary{cursor:pointer;list-style:none}
+.rq-item .score.rq-votes{background:#2a1f33}
+.rq-item{flex-wrap:wrap;align-items:flex-start}
+.rq-item .t{flex:1 1 0}
+.rq-acts{flex-basis:100%;display:flex;gap:4px;justify-content:flex-end}
+.rq-acts button{flex:none}
+.rq-done{opacity:.55}
+.rq-big{display:flex;align-items:center;justify-content:center;cursor:zoom-out;z-index:200}
+.rq-bigbox{display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center}
+.rq-bigt{font-size:clamp(28px,5vw,56px);font-weight:750;letter-spacing:-1px}
+.rq-bigqr{width:min(62vh,80vw);height:min(62vh,80vw);border-radius:24px;overflow:hidden;background:#fff}
+.rq-bigqr svg{width:100%;height:100%;display:block}
+.rq-bigurl{font:700 clamp(18px,2.6vw,30px)/1 ui-monospace,Menlo,Consolas,monospace;letter-spacing:1px}

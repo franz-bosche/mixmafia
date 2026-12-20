@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MixMafia</title>
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImcxIiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSIgeDE9IjIxNCIgeTE9IjIxNCIgeDI9IjI5OCIgeTI9IjI5OCI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjM2ZhMmZmIi8+PHN0b3Agb2Zmc2V0PSIuNSIgc3RvcC1jb2xvcj0iI2E3OGJmYSIvPjxzdG9wIG9mZnNldD0iMSIgc3RvcC1jb2xvcj0iI2ZmN2EzZCIvPjwvbGluZWFyR3JhZGllbnQ+PC9kZWZzPjxyZWN0IHdpZHRoPSI1MTIiIGhlaWdodD0iNTEyIiByeD0iMTE0IiBmaWxsPSIjMGIwYjBmIi8+PHBhdGggZD0iTTgyIDMwMlYyMTBMMTMwLjAgMjU2LjBMMTc4IDIxMFYzMDJNMzM0IDMwMlYyMTBMMzgyLjAgMjU2LjBMNDMwIDIxMFYzMDIiIGZpbGw9Im5vbmUiIHN0cm9rZT0iI2ZmZiIgc3Ryb2tlLXdpZHRoPSIyNCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIi8+PGcgc3Ryb2tlPSJ1cmwoI2cxKSIgc3Ryb2tlLXdpZHRoPSIyOCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIj48bGluZSB4MT0iMjU2LjAiIHkxPSIyMTQuMCIgeDI9IjI1Ni4wIiB5Mj0iMjk4LjAiLz48bGluZSB4MT0iMjkyLjQiIHkxPSIyMzUuMCIgeDI9IjIxOS42IiB5Mj0iMjc3LjAiLz48bGluZSB4MT0iMjkyLjQiIHkxPSIyNzcuMCIgeDI9IjIxOS42IiB5Mj0iMjM1LjAiLz48L2c+PC9zdmc+">
+<meta name="claude:search" content="Software DJ nel browser con due deck, mixer con EQ e crossfader, libreria di file audio locali con analisi automatica di BPM e tonalità Camelot. Si trascinano MP3 o WAV, si mixano a mano o con un automix che segue le frasi musicali, e si ricevono suggerimenti di mashup compatibili. Interfaccia scura stile console DJ con waveform colorate.">
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo"><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="62 204 388 104"><defs><linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="214" y1="214" x2="298" y2="298"><stop offset="0" stop-color="#3fa2ff"/><stop offset=".5" stop-color="#a78bfa"/><stop offset="1" stop-color="#ff7a3d"/></linearGradient></defs><path d="M82 302V210L130.0 256.0L178 210V302M334 302V210L382.0 256.0L430 210V302" fill="none" stroke="#fff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/><g stroke="url(#g1)" stroke-width="28" stroke-linecap="round"><line x1="256.0" y1="214.0" x2="256.0" y2="298.0"/><line x1="292.4" y1="235.0" x2="219.6" y2="277.0"/><line x1="292.4" y1="277.0" x2="219.6" y2="235.0"/></g></svg></div><div class="brandname">MixMafia</div>
+    <span class="pill subtle" id="libcount">0 brani</span>
+    <span class="pill subtle" id="anaStatus">Analisi: inattiva</span>
+    <div class="spacer"></div>
+    <div class="seg" id="viewSeg"><button data-view="mix" class="on" title="Deck e mixer grandi">Mix</button><button data-view="browse" title="Libreria grande, deck ridotti">Libreria</button></div>
+    <label class="toggle" title="Allinea cue, hot cue e loop al beat"><input type="checkbox" id="quantize" checked><span class="sw"></span>Quantize</label>
+    <button id="rec" class="pill-btn" title="Registra il mix"><span class="dot"></span><span class="lbl">Rec</span></button>
+    <button id="coachBtn" class="icon round-sm" title="Consigli: illumina leggermente il comando che ci starebbe adesso"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg></button>
+    <button id="helpBtn" class="icon round-sm" title="Aiuto">?</button>
+  </header>
+
+  <div class="waves" id="waves">
+    <div class="wavezoom"><button id="zoomOut">−</button><button id="zoomIn">+</button></div>
+    <div class="wv"><canvas id="waveA"></canvas></div>
+    <div class="wv"><canvas id="waveB"></canvas></div>
+  </div>
+
+  <div class="console">
+    <!--__DECK_A__-->
+    <div class="mixer" id="mixer">
+      <div class="ch" data-ch="A"><div class="knobs"><div class="kw"><div class="knob" data-k="trim" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Gain</div></div><div class="kw"><div class="knob" data-k="hi" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Hi</div></div><div class="kw"><div class="knob" data-k="mid" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Mid</div></div><div class="kw"><div class="knob" data-k="low" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Low</div></div><div class="kw"><div class="knob filter" data-k="filter" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Filter</div></div></div><input class="fader" type="range" min="0" max="1" step="0.001" value="0.85" data-k="fader"></div>
+      <div class="meters"><div class="meter"><i id="vuA"></i><b id="pkA"></b></div><div class="dbscale"><span>0</span><span>-6</span><span>-12</span><span>-24</span><span>-48</span></div><div class="meter"><i id="vuB"></i><b id="pkB"></b></div></div>
+      <div class="ch" data-ch="B"><input class="fader" type="range" min="0" max="1" step="0.001" value="0.85" data-k="fader"><div class="knobs"><div class="kw"><div class="knob" data-k="trim" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Gain</div></div><div class="kw"><div class="knob" data-k="hi" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Hi</div></div><div class="kw"><div class="knob" data-k="mid" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Mid</div></div><div class="kw"><div class="knob" data-k="low" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Low</div></div><div class="kw"><div class="knob filter" data-k="filter" data-min="-1" data-max="1" data-def="0"></div><div class="klabel">Filter</div></div></div></div>
+      <div class="xfade"><b class="xa">A</b><input type="range" id="xfader" min="0" max="1" step="0.001" value="0.5"><b class="xb">B</b></div>
+      <div class="master"><span class="mlbl">Master</span><input type="range" id="master" min="0" max="1" step="0.001" value="0.8"><span class="db" id="masterDb">-1.9 dB</span></div>
+    </div>
+    <!--__DECK_B__-->
+  </div>
+
+  <div class="bottom">
+    <nav class="side" id="sideNav">
+      <div class="sideh"><span>Libreria</span><span class="sact"><button id="addFiles" class="ib" title="Aggiungi brani"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l11-2v12"/><circle cx="6" cy="18" r="3"/><path d="M17 20v-6M14 17h6"/></svg></button><button id="addFolder" class="ib" title="Aggiungi una cartella"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg></button></span></div>
+      <button data-lv="all" class="on"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l11-2v12"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>Tutti i brani <span id="cntAll"></span></button>
+      <button data-lv="A"><span class="dotc" style="background:var(--a)"></span>Abbinati ad A</button>
+      <button data-lv="B"><span class="dotc" style="background:var(--b)"></span>Abbinati a B</button>
+      <button data-lv="played"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg>Già suonati</button>
+      <div class="sideh"><span>Playlist</span><span class="sact"><button id="plNew" class="ib" title="Nuova playlist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="rbImport" class="ib" title="Importa da rekordbox (in rekordbox: File › Esporta collezione in formato xml)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></button></span></div>
+      <div id="plList"></div>
+      <input id="plNewName" class="plrename" placeholder="Nome e Invio" hidden>
+      <input type="file" id="rbInput" accept=".xml,text/xml" hidden>
+      <div class="side-foot" title="Intervallo BPM per l'analisi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/></svg><select id="bpmRange" title="Intervallo BPM per l'analisi (per drum &amp; bass scegli 88–176)">
+        <option value="80">80–160</option><option value="70">70–140</option><option value="88">88–176</option>
+      </select></div>
+      <input type="file" id="fileInput" multiple accept="audio/*,.mp3,.wav,.flac,.aiff,.aif,.m4a,.aac,.ogg,.opus" hidden>
+      <input type="file" id="folderInput" webkitdirectory multiple hidden>
+    </nav>
+    <div class="panel">
+      <div class="bar">
+        <input type="search" id="search" placeholder="Cerca brano, artista, 8A, 128…">
+        <span class="hint" id="libViewLabel">Tutti i brani</span>
+      </div>
+        <div class="plbar" id="plBar" hidden></div>
+      <div class="lib" id="lib">
+        <table>
+          <thead><tr>
+            <th data-sort="idx" style="width:34px">#</th><th data-sort="title">Titolo</th><th data-sort="artist">Artista</th>
+            <th data-sort="bpm" style="width:64px">BPM</th><th data-sort="key" style="width:64px">Key</th>
+            <th data-sort="energy" style="width:52px">Energ.</th><th data-sort="dur" style="width:56px">Durata</th>
+            <th style="width:190px"></th>
+          </tr></thead>
+          <tbody id="libBody"></tbody>
+        </table>
+        <div class="emptylib" id="emptyLib">
+          <div class="emptyicon">♪</div><b>Trascina qui la tua musica</b><span>MP3, WAV, FLAC, anche una cartella intera</span>
+        </div>
+      </div>
+    </div>
+    <div class="panel sidepanel">
+      <div class="tabs"><button class="on" data-tab="automix" title="Automix"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4"/><path d="M3 7h18"/><path d="M7 21l-4-4 4-4"/><path d="M21 17H3"/></svg><span class="tl">Automix</span></button><button data-tab="fx" title="Effetti"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3"/></svg><span class="tl">Effetti</span></button><button data-tab="mashup" title="Abbina"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="5"/><circle cx="15" cy="12" r="5"/></svg><span class="tl">Abbina</span></button><button data-tab="info" title="Brano"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span class="tl">Brano</span></button><button data-tab="midi" title="Console"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="8" cy="12" r="1.6"/><path d="M13 10v4M16 10v4"/></svg><span class="tl">Console</span></button></div>
+      <div class="tabbody" id="tab-automix">
+        <div class="row" style="display:flex;gap:6px;flex-wrap:wrap">
+          <button id="amToggle" class="primary">Avvia Automix</button>
+          <button id="amNow" title="Switch alla prossima battuta utile">Mixa ora</button>
+          <button id="amFill" class="ghost iconb" title="Riempi la coda con una scaletta armonica dalla libreria"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h11M4 12h11M4 18h7"/><path d="M18 15v6M15 18h6"/></svg></button>
+          <button id="amClear" class="ghost iconb" title="Svuota la coda"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>
+        </div>
+        <div class="amstate" id="amState"><div class="am-msg">Carica due brani e premi Avvia.</div></div>
+        <div class="grid2">
+          <span class="hint">Durata</span>
+          <select id="amLen"><option value="16">4 battute</option><option value="32" selected>8 battute</option><option value="64">16 battute</option></select>
+          <span class="hint">Uscita</span>
+          <select id="amPoint"><option value="smart" selected>Automatica</option><option value="break">Break senza bassi</option><option value="chorus">Fine ritornello</option><option value="outro">Outro</option></select>
+          <span class="hint">Energia</span>
+          <select id="amEnergy"><option value="keep">Mantieni</option><option value="up">Sali</option><option value="down">Scendi</option><option value="wave">Onde</option></select>
+          <span class="hint">Switch</span>
+          <select id="amSwitch"></select>
+          <span class="hint">Continua</span>
+          <label class="toggle" title="Quando la coda finisce sceglie da solo brani con BPM simile"><input type="checkbox" id="amAuto" checked><span class="sw"></span>da solo</label>
+          <span class="hint">Il tuo stile</span>
+          <label class="toggle" title="Set memory: guarda come mixi a mano e usa più spesso i tuoi switch"><input type="checkbox" id="amLearn" checked><span class="sw"></span><span id="amLearnInfo" class="learninfo">mixa a mano: imparo da te</span></label>
+        </div>
+        <div class="qlist" id="queue"></div>
+      </div>
+      <div class="tabbody" id="tab-fx" hidden>
+        <div class="fxgrid" id="fxGrid"></div>
+        <div class="fxactions"><button id="fxGo" class="primary">Switch ora</button>
+<button id="fxUse" title="L'Automix userà sempre questo switch finché non rimetti Casuale">Fissa in Automix</button></div>
+      </div>
+      <div class="tabbody" id="tab-mashup" hidden>
+        <button class="livemash big" title="Voce del deck che non suona sulla base di quello in onda, a tempo, con gli stems"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span class="lbl">Mashup live</span></button>
+        <div class="hint" id="mashHead">Seleziona un brano.</div>
+        <div class="qlist" id="mashList"></div>
+      </div>
+      <div class="tabbody" id="tab-info" hidden>
+        <div class="hint" id="infoBody">Seleziona un brano.</div>
+      </div>
+      <div class="tabbody" id="tab-midi" hidden>
+        <div id="midiPanel"></div>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<div class="overlay" id="help" hidden><div class="box">
+  <h2>Come si usa</h2>
+  <div>1. Trascina i brani (o la cartella della chiavetta) nella libreria. Aspetta l'analisi.<br>
+  2. Trascina un brano su un deck, oppure usa i pulsanti <b>A</b> / <b>B</b>.<br>
+  3. <b>SYNC</b> allinea tempo e fase all'altro deck. Il mixer ha gain, EQ a 3 bande con kill, filtro e crossfader.<br>
+  4. <b>Automix</b>: metti brani in scaletta e premi Avvia. Sceglie i punti di uscita e di entrata sulle frasi da 8 battute, sincronizza i BPM e fa lo scambio dei bassi.<br>
+  5. <b>Mashup</b>: per il brano selezionato elenca i brani compatibili, tenendo conto di quanto cambia la tonalità quando li porti allo stesso BPM.<br><br>
+  6. <b>Effetti</b>: scegli tape stop, backspin, beat roll, scratch… e premi <b>Switch ora</b>.<br>
+  7. <b>Voce</b> / <b>Base</b> sul deck: spegni la voce (strumentale) o la base (acapella). Versione beta.<br>
+  Il pulsante <b>Libreria</b> in alto rimpicciolisce i deck per vedere più brani.<br><br>
+  Tasti: <kbd>Spazio</kbd> play/pausa del deck selezionato (bordo colorato) · <kbd>Shift</kbd>+<kbd>Spazio</kbd> l'altro deck · <kbd>←</kbd> <kbd>→</kbd> scegli il deck · <kbd>A</kbd> avvia/ferma Automix · <kbd>M</kbd> mixa ora<br>
+  Deck A <kbd>Z</kbd> cue <kbd>X</kbd> play <kbd>C</kbd> sync · Deck B <kbd>,</kbd> cue <kbd>.</kbd> play <kbd>-</kbd> sync · <kbd>Shift</kbd>+clic su un hot cue lo cancella · doppio clic su pitch, fader e crossfader li riporta al centro.</div>
+  <div style="margin-top:14px;text-align:right"><button id="helpClose">Ok</button></div>
+</div></div>
+<script id="stems-src" type="text/plain">/*__STEMS__*/</script>
+<script id="analysis-src">/*__ANALYSIS__*/</script>
+<script>/*__APP__*/</script>
+</body>
+</html>

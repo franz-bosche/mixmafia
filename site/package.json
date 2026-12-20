@@ -1,0 +1,13 @@
+{
+  "name": "mixmafia-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "keys": "node tools/gen-license-key.mjs",
+    "test": "node test/license-roundtrip.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.1",
+    "stripe": "^23.4.0"
+  }
+}

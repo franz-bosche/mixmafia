@@ -1,0 +1,38 @@
+name: App Windows
+# Compila l'installer MixMafia-Setup.exe e lo pubblica nei Release.
+# Parte da solo con un tag (es. v0.2.0) oppure a mano da Actions → "App Windows" → Run workflow.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      MM_API: https://tvqrqhqhebqvltjiulwx.supabase.co/functions/v1/api
+      MM_SITE: https://mixmafia.vercel.app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build dell'app con licenza
+        shell: bash
+        run: |
+          node app/build.js --api="$MM_API" --site="$MM_SITE"
+          cp app/dist/index.html app/electron/index.html
+      - name: Installer Windows
+        working-directory: app/electron
+        shell: bash
+        run: |
+          npm install --no-audit --no-fund
+          npx electron-builder --win nsis --publish never
+      - name: Pubblica nei Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+          name: MixMafia ${{ github.ref_type == 'tag' && github.ref_name || format('build {0}', github.run_number) }}
+          files: app/electron/dist/MixMafia-Setup.exe
+          make_latest: true

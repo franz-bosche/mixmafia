@@ -1,0 +1,10 @@
+{
+  "buildCommand": "bash site/vercel-build.sh",
+  "outputDirectory": "out",
+  "installCommand": "echo nessuna dipendenza",
+  "framework": null,
+  "cleanUrls": true,
+  "rewrites": [
+    { "source": "/r/:code", "destination": "/r.html" }
+  ]
+}

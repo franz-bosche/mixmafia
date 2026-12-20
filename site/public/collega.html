@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="it"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Collega l'app · MixMafia</title>
+<link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css">
+</head><body>
+<div class="wrap">
+  <nav><a href="/"><img src="/logo.svg" alt="MixMafia"></a><span class="name">MixMafia</span></nav>
+  <section class="box card">
+    <h2>Collega l'app</h2>
+    <p class="small">Controlla che il codice sia lo stesso che vedi nell'app MixMafia, poi conferma.</p>
+    <input id="code" class="code" maxlength="9" placeholder="XXXX-XXXX" autocomplete="off">
+    <div class="row"><button id="ok" class="btn grad">Collega questo computer</button></div>
+    <div class="msg" id="m"></div>
+  </section>
+</div>
+<script type="module">
+import { $, session, api, msg } from '/mm.js';
+const code = new URLSearchParams(location.search).get('code') || '';
+$('#code').value = code;
+if (!(await session())) location.href = '/account?next=' + encodeURIComponent('/collega?code=' + code);
+$('#ok').onclick = async () => {
+  $('#ok').disabled = true;
+  try { await api('device', { action: 'approve', user_code: $('#code').value }); msg($('#m'), 'Fatto: puoi tornare all\'app, si sblocca da sola in pochi secondi.'); }
+  catch (e) { msg($('#m'), e.message, true); $('#ok').disabled = false; }
+};
+</script>
+</body></html>

@@ -1,0 +1,16 @@
+const puppeteer=require('puppeteer-core');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',userDataDir:'/tmp/mml'+Date.now(),args:['--no-sandbox','--autoplay-policy=no-user-gesture-required'],defaultViewport:{width:1440,height:900}});
+const p=await b.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('file://'+path.resolve('dist/index.html'));
+await (await p.$('#fileInput')).uploadFile(...[0,1].map(i=>path.resolve(`test/t${i}.wav`)));
+await p.waitForFunction(()=>__dj.lib.tracks.length===2&&__dj.lib.tracks.every(t=>t.status==='pronto'),{timeout:60000});
+await p.evaluate(async()=>{await __dj.decks.A.load(__dj.lib.tracks[0]);await __dj.decks.B.load(__dj.lib.tracks[1]);__dj.decks.A.play(undefined,20);});
+await sleep(1000);
+await p.click('[data-tab="mashup"]');await sleep(300);
+await p.click('.livemash');await sleep(3000);
+const st=await p.evaluate(()=>{const A=__dj.decks.A,B=__dj.decks.B;const fa=A.beatOf(A.pos),fb=B.beatOf(B.pos);return {on:__dj.LiveMash.on,Ap:A.playing,Bp:B.playing,Bef:B.effBpm().toFixed(2),Aef:A.effBpm().toFixed(2),phase:(((fa-fb)%1)+1)%1,stA:[A.ch.stemV,A.ch.stemI],stB:[B.ch.stemV,B.ch.stemI],xf:document.querySelector('#xfader').value,toast:document.querySelector('.toast')&&document.querySelector('.toast').textContent,btn:document.querySelector('.livemash').textContent}});
+console.log(JSON.stringify(st));
+await p.screenshot({path:'test/lm.png'});
+await p.click('.livemash');await sleep(300);
+console.log(await p.evaluate(()=>JSON.stringify({on:__dj.LiveMash.on,stA:[__dj.decks.A.ch.stemV,__dj.decks.A.ch.stemI],stB:[__dj.decks.B.ch.stemV,__dj.decks.B.ch.stemI]})));
+console.log('ERRS',errs);await p.evaluate(()=>{__dj.decks.A.stop();__dj.decks.B.stop();});await b.close();})();

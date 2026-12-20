@@ -1,0 +1,46 @@
+# MixMafia: sito, abbonamento e licenza
+
+Sito pubblico + API per iscrizione, prova Pro di 30 giorni, abbonamento Stripe da 12 €/mese, download dell'app per Windows e web player.
+
+## Come funziona per l'utente
+1. Sul sito clicca "Prova Pro gratis per 30 giorni" e si iscrive (email + password o Google).
+2. Appena l'email è confermata parte la prova Pro: **nessuna carta richiesta**. Nella pagina account trova "Scarica per Windows" e "Apri il web player".
+3. Al primo avvio l'app mostra "Accedi": apre il sito con un codice (es. `K7QX-M2PA`), l'utente lo conferma e l'app si sblocca da sola.
+4. Durante la prova può aggiungere la carta ("Aggiungi una carta per continuare dopo la prova"). Stripe manda anche l'email di promemoria prima della fine.
+5. Fine prova **con** carta: paga 12 €/mese e resta Pro. Fine prova **senza** carta: l'abbonamento va in pausa e l'app torna Free (niente automix, mashup e registrazione). Dal sito può rinnovare quando vuole ("Rinnova Pro").
+
+## Architettura
+| Pezzo | Dove | Cosa fa |
+|---|---|---|
+| `public/` | Vercel (statico) | Landing, `/account`, `/collega`, `/player/` (web player) |
+| `api/` | Vercel Functions | `start-trial`, `billing` (Checkout / portale), `webhook`, `license`, `device`, `config` |
+| `supabase/schema.sql` | Supabase | Login (email, Google) e tabelle `mm_profiles`, `mm_devices`, `mm_device_codes` |
+| Stripe | Stripe | Abbonamento con prova senza carta (`trial_settings.end_behavior.missing_payment_method = pause`), Checkout, portale clienti |
+
+**Controllo della licenza nell'app** (`dj-app/src/license.js`): l'app non tiene password. Dopo il collegamento ha un token dispositivo (`mmd_...`, sul server solo il suo hash) e chiede a `/api/license` una licenza firmata ECDSA P-256 valida 7 giorni. La verifica con la chiave pubblica incorporata, quindi funziona anche offline fino a 7 giorni; modificarla a mano la invalida. Ricontrolla all'avvio, ogni 6 ore e quando la finestra torna in primo piano (così dopo il pagamento sul sito si sblocca subito). Massimo 3 computer collegati per account: il quarto scollega il più vecchio.
+
+Nell'anteprima (build normale, `node build.js`) la licenza è spenta e tutto resta sbloccato.
+
+## Messa online, passo per passo
+1. **Chiavi della licenza**: `npm install && npm run keys` crea `keys/license-private.pem` (va solo nella variabile `LICENSE_PRIVATE_KEY` di Vercel) e `keys/license-public.json` (copialo in `dj-app/license-public.json`). Non perdere la privata: senza, le app già distribuite non riconoscono nuove licenze.
+2. **Supabase**: esegui `supabase/schema.sql`. In Authentication: abilita Google, imposta Site URL = dominio del sito e aggiungi `https://DOMINIO/account` ai Redirect URL. Lascia attiva la conferma email.
+3. **Stripe** (prima in modalità test):
+   - Prodotto "MixMafia Pro", prezzo ricorrente 12 EUR/mese → `STRIPE_PRICE_ID`.
+   - Portale clienti (Settings → Billing → Customer portal): consenti aggiornare il metodo di pagamento, disdire e riattivare.
+   - Webhook verso `https://DOMINIO/api/webhook` con gli eventi `customer.subscription.*`, `checkout.session.completed`, `customer.updated` → `STRIPE_WEBHOOK_SECRET`.
+   - Settings → Billing → Automatic: attiva l'email "la prova sta per finire".
+4. **Vercel**: importa questa cartella come progetto e inserisci le variabili di `.env.example`.
+5. **App**: `node build.js --api=https://DOMINIO`, poi copia `dist/index.html` in `public/player/index.html` (web player) e in `dj-app/electron/index.html`. In `electron/`: `npm install && npm run dist:win`, carica l'.exe (es. GitHub Releases) e metti il link in `DOWNLOAD_WIN_URL`.
+6. **Prova completa** con le carte di test Stripe e i test clock per simulare la fine dei 30 giorni.
+
+## Richieste del pubblico via QR
+`api/requests.js` + pagina `public/r.html` (servita come `/r/CODICE`, rewrite in `vercel.json`) + tabelle `mm_req_*` in `supabase/schema.sql`. Il DJ apre una serata dall'app (serve il token dispositivo di un account Pro), riceve un codice di 6 caratteri e una chiave segreta che resta nell'app. Il pubblico non ha account: un id casuale nel telefono + IP fanno da limite (max 3 richieste in attesa, una ogni 20 s). Stessa canzone chiesta due volte = +1. Serata valida al massimo 12 ore.
+Test: `node test/requests-e2e.mjs ../dj-app/dist/index.html` (API vera con database finto in memoria, telefono e app in Chrome headless).
+
+## Test
+`node test/fake-and-e2e.mjs <chiave-privata.pem> <dist/index.html>` avvia un server finto con firme vere e controlla nell'app: Free all'avvio, codice di collegamento, Pro in prova, Free a fine prova, Pro da abbonato, licenza manomessa rifiutata, offline con licenza valida, dispositivo scollegato. Le chiamate vere a Stripe e Supabase vanno provate con le chiavi di test.
+
+## Da sapere prima del lancio
+- Senza certificato di firma del codice Windows mostra l'avviso SmartScreen al primo avvio dell'.exe.
+- IVA: decidere se i 12 € sono IVA inclusa (prezzo Stripe "inclusive") e attivare Stripe Tax.
+- Servono pagine Privacy, Termini e recesso prima di incassare.

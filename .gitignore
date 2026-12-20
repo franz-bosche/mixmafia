@@ -1,0 +1,9 @@
+node_modules
+dist
+out
+.vercel
+.env*
+!.env.example
+keys/
+*.wav
+app/electron/index.html

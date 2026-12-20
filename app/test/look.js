@@ -1,0 +1,14 @@
+const puppeteer=require('puppeteer-core');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',userDataDir:'/tmp/mmlook'+Date.now(),args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+const p=await b.newPage();await p.setViewport({width:1440,height:900});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('file://'+path.resolve('../dist/index.html')); await sleep(500);
+await p.screenshot({path:'look0.png'});
+await (await p.$('#fileInput')).uploadFile(...[0,1,5,6,7].map(i=>path.resolve(`t${i}.wav`)));
+await p.waitForFunction(()=>__dj.lib.tracks.length===5&&__dj.lib.tracks.every(t=>t.status==='pronto'),{timeout:60000});
+await p.evaluate(async()=>{__dj.decks.A.track||0;await __dj.decks.A.load(__dj.lib.tracks[0]);await __dj.decks.B.load(__dj.lib.tracks[1]);__dj.Automix.add(__dj.lib.tracks[2]);await __dj.Automix.start();});
+await p.evaluate(()=>{document.querySelector('.ch[data-ch=A] [data-k=low]');});
+await sleep(1500);
+await p.screenshot({path:'look1.png'});
+await p.click('[data-tab="fx"]');await sleep(300);await p.screenshot({path:'look2.png',clip:{x:1080,y:390,width:360,height:510}});
+await p.click('[data-tab="mashup"]');await sleep(300);await p.screenshot({path:'look3.png',clip:{x:1080,y:390,width:360,height:510}});
+console.log('ERRS',errs);await p.evaluate(()=>{__dj.Automix.stop();__dj.decks.A.stop();__dj.decks.B.stop();});await b.close();})();

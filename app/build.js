@@ -1,0 +1,28 @@
+const fs=require('fs'),path=require('path');
+const r=f=>fs.readFileSync(path.join(__dirname,'src',f),'utf8');
+// Build di rilascio con licenza: node build.js --api=https://<ref>.supabase.co/functions/v1/api --site=https://<sito>  (serve license-public.json, vedi mixmafia-site/README.md)
+const arg=k=>(process.argv.find(a=>a.startsWith('--'+k+'='))||'').slice(k.length+3).replace(/\/$/,'');
+const API=arg('api'),SITE=arg('site')||API;
+const PUBKEY=API?fs.readFileSync(path.join(__dirname,'license-public.json'),'utf8'):'null';
+const LICENSE=r('license.js').replace("/*__MM_API__*/''",()=>JSON.stringify(API)).replace("/*__MM_SITE__*/''",()=>JSON.stringify(SITE)).replace('/*__MM_PUBKEY__*/null',()=>PUBKEY.trim());
+// Richieste del pubblico via QR (src/requests.js + libreria QR in src/vendor): stesso server delle licenze
+const REQUESTS=r('vendor/qrcode.js')+'\n'+r('requests.js').replace("/*__MM_REQ_API__*/''",()=>JSON.stringify(API));
+const I={
+ play:'<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
+ prev:'<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+ next:'<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+};
+const deck=id=>`<div class="deck" id="deck${id}">
+ <div class="top"><div class="badge">${id}</div><div class="meta"><div class="title">—</div><div class="artist">Trascina un brano qui</div></div>
+  <div class="stats"><div class="stat"><div class="v bpm">--.-</div><div class="l">BPM</div></div><div class="stat"><div class="v key">--</div><div class="l">Key</div></div><div class="stat"><div class="v time">0:00</div><div class="l">Resta</div></div></div></div>
+ <canvas class="overview"></canvas>
+ <div class="full">
+ <div class="pitch"><span class="time elapsed">0:00.0</span><button class="nudge icon" data-n="-1" title="Rallenta (tieni premuto)">${I.prev}</button><input type="range" class="pitchSl" min="-1" max="1" step="0.0005" value="0" title="Tempo (doppio clic = 0)"><button class="nudge icon" data-n="1" title="Accelera (tieni premuto)">${I.next}</button><span class="time pitchv">+0.00%</span><select class="range" title="Range del pitch"><option value="0.08">±8</option><option value="0.16">±16</option><option value="0.5">±50</option></select><button class="reset ghost" title="Tempo originale">0</button></div>
+ <div class="row transport"><button class="cue round" title="Cue">CUE</button><button class="play round" title="Play / pausa">${I.play}</button><button class="sync pill" title="Sync">SYNC</button><span class="grow"></span><button class="echo chipbtn" title="Echo a tempo">Echo</button><button class="stem chipbtn" data-stem="v" title="Voce on/off">Voce</button><button class="stem chipbtn" data-stem="i" title="Base on/off">Base</button><span class="seg mini"><button class="d2" title="Griglia: BPM ÷2">½×</button><button class="x2" title="Griglia: BPM ×2">2×</button></span></div>
+ <div class="row cues"><span class="hot">${[1,2,3,4].map(i=>`<button class="pad" title="Hot cue ${i} (Shift+clic cancella)">${i}</button>`).join('')}</span><span class="grow"></span><span class="seg mini"><button class="bj" data-j="-4" title="Indietro 4 beat">−4</button><button class="bj" data-j="4" title="Avanti 4 beat">+4</button></span><span class="seg mini loops">${[['0.5','½'],['1','1'],['2','2'],['4','4'],['8','8'],['16','16']].map(([v,l])=>`<button data-l="${v}" title="Loop ${l} beat">${l}</button>`).join('')}</span></div>
+ </div>
+</div>`;
+let h=r('index.template.html').replace('/*__CSS__*/',()=>r('style.css')+'\n'+r('requests.css')).replace('<!--__DECK_A__-->',deck('A')).replace('<!--__DECK_B__-->',deck('B'))
+ .replace('/*__STEMS__*/',()=>r('stems-worklet.js').replace(/<\/script/g,'<\\/script')).replace('/*__ANALYSIS__*/',()=>r('analysis.js').replace(/<\/script/g,'<\\/script')).replace('/*__APP__*/',()=>r('app.js').replace('/*__LICENSE__*/',()=>LICENSE).replace('/*__MIDI__*/',()=>r('midi-presets.js')+'\n'+r('midi.js')+'\n'+REQUESTS).replace(/<\/script/g,'<\\/script'));
+fs.mkdirSync(path.join(__dirname,'dist'),{recursive:true});
+fs.writeFileSync(path.join(__dirname,'dist','index.html'),h); console.log('dist/index.html',h.length);

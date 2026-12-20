@@ -1,0 +1,368 @@
+/*
+ * Analisi audio: BPM, beatgrid, downbeat, frasi, tonalità (Camelot), energia, waveform.
+ * Gira in un Web Worker (e in Node per i test). Nessuna dipendenza esterna.
+ */
+var DJAnalysis = (function () {
+  'use strict';
+
+  // ---------- FFT radix-2 con tabelle ----------
+  const fftCache = {};
+  function fftTables(n) {
+    if (fftCache[n]) return fftCache[n];
+    const rev = new Uint32Array(n);
+    const bits = Math.log2(n);
+    for (let i = 0; i < n; i++) {
+      let r = 0;
+      for (let b = 0; b < bits; b++) r |= ((i >> b) & 1) << (bits - 1 - b);
+      rev[i] = r;
+    }
+    const cos = new Float64Array(n / 2), sin = new Float64Array(n / 2);
+    for (let i = 0; i < n / 2; i++) { cos[i] = Math.cos(-2 * Math.PI * i / n); sin[i] = Math.sin(-2 * Math.PI * i / n); }
+    const win = new Float32Array(n);
+    for (let i = 0; i < n; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n);
+    return (fftCache[n] = { rev, cos, sin, win });
+  }
+  function fft(re, im) {
+    const n = re.length, t = fftTables(n), rev = t.rev;
+    for (let i = 0; i < n; i++) {
+      const j = rev[i];
+      if (i < j) { let x = re[i]; re[i] = re[j]; re[j] = x; x = im[i]; im[i] = im[j]; im[j] = x; }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const half = len >> 1, step = n / len;
+      for (let i = 0; i < n; i += len) {
+        for (let k = 0; k < half; k++) {
+          const wr = t.cos[k * step], wi = t.sin[k * step];
+          const a = i + k, b = a + half;
+          const xr = re[b] * wr - im[b] * wi, xi = re[b] * wi + im[b] * wr;
+          re[b] = re[a] - xr; im[b] = im[a] - xi; re[a] += xr; im[a] += xi;
+        }
+      }
+    }
+  }
+
+  // ---------- Decimazione con FIR passa-basso ----------
+  function decimate(x, sr, target) {
+    const D = Math.max(1, Math.round(sr / target));
+    if (D === 1) return { y: x, sr };
+    const M = 16, taps = 2 * M + 1, fc = 0.45 / D;
+    const h = new Float32Array(taps);
+    let s = 0;
+    for (let j = 0; j < taps; j++) {
+      const n = j - M;
+      const sinc = n === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * n) / (Math.PI * n);
+      const w = 0.42 - 0.5 * Math.cos(2 * Math.PI * j / (taps - 1)) + 0.08 * Math.cos(4 * Math.PI * j / (taps - 1));
+      h[j] = sinc * w; s += h[j];
+    }
+    for (let j = 0; j < taps; j++) h[j] /= s;
+    const len = Math.floor(x.length / D), y = new Float32Array(len);
+    for (let k = 0; k < len; k++) {
+      const c = k * D; let acc = 0;
+      const j0 = Math.max(0, M - c), j1 = Math.min(taps, x.length - c + M);
+      for (let j = j0; j < j1; j++) acc += h[j] * x[c + j - M];
+      y[k] = acc;
+    }
+    return { y, sr: sr / D };
+  }
+
+  // ---------- Profili tonalità (Krumhansl-Kessler) ----------
+  const MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
+  const MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+  const NOTE = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+
+  function camelotOf(pc, minor) {
+    const p = minor ? (pc + 3) % 12 : pc;
+    return { num: ((p * 7 + 7) % 12) + 1, letter: minor ? 'A' : 'B' };
+  }
+  function keyName(pc, minor) { return NOTE[pc] + (minor ? 'm' : ''); }
+
+  function corr(a, b) {
+    let ma = 0, mb = 0; for (let i = 0; i < 12; i++) { ma += a[i]; mb += b[i]; }
+    ma /= 12; mb /= 12;
+    let n = 0, da = 0, db = 0;
+    for (let i = 0; i < 12; i++) { const x = a[i] - ma, y = b[i] - mb; n += x * y; da += x * x; db += y * y; }
+    return n / Math.sqrt(da * db + 1e-12);
+  }
+
+  function detectKey(y, sr) {
+    const N = 4096, hop = 4096, t = fftTables(N);
+    const re = new Float64Array(N), im = new Float64Array(N);
+    const chroma = new Float64Array(12);
+    const kMin = Math.ceil(55 * N / sr), kMax = Math.min(N / 2 - 1, Math.floor(1760 * N / sr));
+    const binPc = new Int8Array(N / 2), binW = new Float32Array(N / 2);
+    for (let k = kMin; k <= kMax; k++) {
+      const f = k * sr / N, midi = 69 + 12 * Math.log2(f / 440), r = Math.round(midi), dev = Math.abs(midi - r);
+      binPc[k] = ((r % 12) + 12) % 12; binW[k] = Math.max(0, 1 - 2 * dev);
+    }
+    const mag = new Float64Array(N / 2);
+    for (let start = 0; start + N <= y.length; start += hop) {
+      for (let i = 0; i < N; i++) { re[i] = y[start + i] * t.win[i]; im[i] = 0; }
+      fft(re, im);
+      let tot = 0;
+      for (let k = kMin - 1; k <= kMax + 1; k++) { mag[k] = Math.sqrt(re[k] * re[k] + im[k] * im[k]); tot += mag[k]; }
+      if (tot < 1e-3) continue;
+      const fr = new Float64Array(12);
+      for (let k = kMin; k <= kMax; k++) {
+        // solo picchi spettrali: riduce il rumore di batteria
+        if (mag[k] > mag[k - 1] && mag[k] >= mag[k + 1]) fr[binPc[k]] += Math.sqrt(mag[k]) * binW[k];
+      }
+      let mx = 0; for (let i = 0; i < 12; i++) mx = Math.max(mx, fr[i]);
+      if (mx > 0) for (let i = 0; i < 12; i++) chroma[i] += fr[i] / mx;
+    }
+    let best = { score: -2, pc: 0, minor: false }, scores = [];
+    for (let pc = 0; pc < 12; pc++) {
+      for (const minor of [false, true]) {
+        const prof = minor ? MIN : MAJ, rot = new Array(12);
+        for (let i = 0; i < 12; i++) rot[(i + pc) % 12] = prof[i];
+        const s = corr(chroma, rot);
+        scores.push(s);
+        if (s > best.score) best = { score: s, pc, minor };
+      }
+    }
+    scores.sort((a, b) => b - a);
+    const cam = camelotOf(best.pc, best.minor);
+    return {
+      pc: best.pc, minor: best.minor, name: keyName(best.pc, best.minor),
+      camelot: cam.num + cam.letter, camelotNum: cam.num, camelotLetter: cam.letter,
+      confidence: Math.max(0, Math.min(1, (scores[0] - scores[1]) * 8)),
+      chroma: Array.from(chroma)
+    };
+  }
+
+  // ---------- Analisi principale ----------
+  function analyze(mono, srIn, opts) {
+    opts = opts || {};
+    const minBpm = opts.minBpm || 80, maxBpm = minBpm * 2;
+    const duration = mono.length / srIn;
+    const { y, sr } = decimate(mono, srIn, 11025);
+
+    // STFT per onset, bande e waveform
+    const N = 512, hop = Math.round(sr / 100), fps = sr / hop, t = fftTables(N);
+    const nFrames = Math.max(1, Math.floor((y.length - N) / hop) + 1);
+    const re = new Float64Array(N), im = new Float64Array(N);
+    const onset = new Float32Array(nFrames), onsetLow = new Float32Array(nFrames);
+    const wLow = new Float32Array(nFrames), wMid = new Float32Array(nFrames), wHigh = new Float32Array(nFrames);
+    const rms = new Float32Array(nFrames);
+    const NB = 8, feat = new Float32Array(nFrames * NB);
+    const bandEdges = [];
+    for (let b = 0; b <= NB; b++) bandEdges.push(Math.max(1, Math.round((N / 2) * Math.pow(2, (b - NB) * 0.9))));
+    const kLow = Math.max(2, Math.round(150 * N / sr)), k250 = Math.round(250 * N / sr), k2500 = Math.round(2500 * N / sr);
+    let prev = new Float64Array(N / 2), cur = new Float64Array(N / 2);
+    for (let f = 0; f < nFrames; f++) {
+      const s0 = f * hop; let e = 0;
+      for (let i = 0; i < N; i++) { const v = y[s0 + i] || 0; re[i] = v * t.win[i]; im[i] = 0; if (i < hop) e += v * v; }
+      rms[f] = Math.sqrt(e / hop);
+      fft(re, im);
+      let flux = 0, fluxLow = 0, el = 0, em = 0, eh = 0;
+      for (let k = 1; k < N / 2; k++) {
+        const m = Math.sqrt(re[k] * re[k] + im[k] * im[k]);
+        const lm = Math.log(1 + 100 * m);
+        cur[k] = lm;
+        const d = lm - prev[k];
+        if (d > 0) { flux += d; if (k <= kLow) fluxLow += d; }
+        if (k < k250) el += m * m; else if (k < k2500) em += m * m; else eh += m * m;
+      }
+      onset[f] = flux; onsetLow[f] = fluxLow;
+      wLow[f] = Math.sqrt(el); wMid[f] = Math.sqrt(em); wHigh[f] = Math.sqrt(eh);
+      for (let b = 0; b < NB; b++) {
+        let a = 0; for (let k = bandEdges[b]; k < bandEdges[b + 1]; k++) a += cur[k];
+        feat[f * NB + b] = a / Math.max(1, bandEdges[b + 1] - bandEdges[b]);
+      }
+      const tmp = prev; prev = cur; cur = tmp;
+    }
+
+    // onset: togli media locale
+    const o = new Float32Array(nFrames);
+    { const W = Math.round(fps * 0.4); let acc = 0;
+      const pre = new Float64Array(nFrames + 1);
+      for (let i = 0; i < nFrames; i++) { acc += onset[i]; pre[i + 1] = acc; }
+      for (let i = 0; i < nFrames; i++) {
+        const a = Math.max(0, i - W), b = Math.min(nFrames, i + W + 1);
+        o[i] = Math.max(0, onset[i] - (pre[b] - pre[a]) / (b - a));
+      } }
+
+    // Tempo grezzo: autocorrelazione con armoniche e prior
+    const lagMin = Math.floor(fps * 60 / 220), lagMax = Math.ceil(fps * 60 / 55);
+    const ac = new Float64Array(lagMax * 4 + 2);
+    for (let L = lagMin; L < ac.length && L < nFrames; L++) {
+      let s = 0; for (let i = 0; i + L < nFrames; i++) s += o[i] * o[i + L];
+      ac[L] = s / (nFrames - L);
+    }
+    let bestL = lagMin, bestS = -1;
+    for (let L = lagMin; L <= lagMax; L++) {
+      const bpm = 60 * fps / L;
+      const prior = Math.exp(-0.5 * Math.pow(Math.log2(bpm / 122) / 0.8, 2));
+      const s = (ac[L] + 0.5 * (ac[2 * L] || 0) + 0.25 * (ac[4 * L] || 0)) * prior;
+      if (s > bestS) { bestS = s; bestL = L; }
+    }
+    let bpm0 = 60 * fps / bestL;
+    while (bpm0 < minBpm) bpm0 *= 2;
+    while (bpm0 >= maxBpm) bpm0 /= 2;
+
+    // Tempo fine: trasformata di Fourier dell'onset alla frequenza del beat (coerenza di fase su tutto il brano)
+    // segnale combinato per la fase: il kick (basse) pesa di più degli hi-hat in levare
+    const oc = new Float32Array(nFrames);
+    { let sa = 0, sb = 0; for (let i = 0; i < nFrames; i++) { sa += o[i]; sb += onsetLow[i]; }
+      const ka = sa ? nFrames / sa : 0, kb = sb ? nFrames / sb : 0;
+      // onset delle basse con media locale sottratta
+      const W = Math.round(fps * 0.4), pre = new Float64Array(nFrames + 1);
+      for (let i = 0; i < nFrames; i++) pre[i + 1] = pre[i] + onsetLow[i];
+      for (let i = 0; i < nFrames; i++) {
+        const a = Math.max(0, i - W), b = Math.min(nFrames, i + W + 1);
+        const lo = Math.max(0, onsetLow[i] - (pre[b] - pre[a]) / (b - a));
+        oc[i] = o[i] * ka + 3 * lo * kb;
+      } }
+    function tempoMag(bpm, sig) {
+      sig = sig || o;
+      const w = 2 * Math.PI * (bpm / 60) / fps, cw = Math.cos(w), sw = Math.sin(w);
+      let c = 1, s = 0, sr_ = 0, si = 0;
+      for (let n = 0; n < nFrames; n++) {
+        sr_ += sig[n] * c; si -= sig[n] * s;
+        const nc = c * cw - s * sw; s = c * sw + s * cw; c = nc;
+        if ((n & 1023) === 0) { const m = Math.hypot(c, s); c /= m; s /= m; }
+      }
+      return { mag: Math.hypot(sr_, si), phase: Math.atan2(si, sr_) };
+    }
+    // ricerca a due livelli (più ampia per correggere il grezzo, poi fine)
+    let best = { bpm: bpm0, mag: -1, phase: 0 };
+    for (let b = bpm0 * 0.96; b <= bpm0 * 1.04; b += 0.05) {
+      const r = tempoMag(b); if (r.mag > best.mag) best = { bpm: b, mag: r.mag, phase: r.phase };
+    }
+    const c0 = best.bpm;
+    for (let b = c0 - 0.06; b <= c0 + 0.06; b += 0.005) {
+      const r = tempoMag(b); if (r.mag > best.mag) best = { bpm: b, mag: r.mag, phase: r.phase };
+    }
+    // aggancia ai valori interi (o mezzi) se quasi equivalenti: la maggior parte della musica da club è a BPM intero
+    const ri = Math.round(best.bpm);
+    if (Math.abs(ri - best.bpm) < 0.15) {
+      const r = tempoMag(ri); if (r.mag >= best.mag * 0.97) best = { bpm: ri, mag: r.mag, phase: r.phase };
+    }
+    const bpm = best.bpm;
+    best.phase = tempoMag(bpm, oc).phase;
+    const tempoConfidence = Math.max(0, Math.min(1, best.mag / (Math.sqrt(nFrames) * (Math.sqrt(ac[bestL] || 0) + 1e-9)) / 2.5));
+
+    // Fase del beat
+    const w = 2 * Math.PI * (bpm / 60) / fps;
+    const P = fps * 60 / bpm;
+    let n0 = (-best.phase / w) % P; if (n0 < 0) n0 += P;
+    // ritardo medio del rivelatore di onset (frame centrato): calibrato sui test
+    const latency = (N * 0.5 - hop * 0.5) / sr + 0.018;
+    const beatLen = 60 / bpm;
+    let firstBeat = n0 / fps + latency;
+    firstBeat = ((firstBeat % beatLen) + beatLen) % beatLen;
+
+    // rifinitura locale: sposta la griglia di +-20ms verso il massimo dell'onset (kick)
+    { let bestOff = 0, bestV = -1;
+      for (let off = -0.02; off <= 0.0201; off += 0.002) {
+        let v = 0;
+        for (let tb = firstBeat + off; tb < duration; tb += beatLen) {
+          const fi = Math.round((tb - latency) * fps);
+          if (fi >= 0 && fi < nFrames) v += oc[fi];
+        }
+        if (v > bestV) { bestV = v; bestOff = off; }
+      }
+      firstBeat = ((firstBeat + bestOff) % beatLen + beatLen) % beatLen; }
+
+    const nBeats = Math.floor((duration - firstBeat) / beatLen) + 1;
+    const beatFrame = (k) => Math.round((firstBeat + k * beatLen - latency) * fps);
+
+    // feature per beat (media delle bande log)
+    const bf = new Float32Array(nBeats * NB), bEnergy = new Float32Array(nBeats), bLow = new Float32Array(nBeats);
+    for (let k = 0; k < nBeats; k++) {
+      const f0 = Math.max(0, beatFrame(k)), f1 = Math.min(nFrames, beatFrame(k + 1));
+      let cnt = 0, e = 0, lo = 0;
+      for (let f = f0; f < f1; f++) { for (let b = 0; b < NB; b++) bf[k * NB + b] += feat[f * NB + b]; e += rms[f]; lo += wLow[f]; cnt++; }
+      if (cnt) { for (let b = 0; b < NB; b++) bf[k * NB + b] /= cnt; bEnergy[k] = e / cnt; bLow[k] = lo / cnt; }
+    }
+    function novelty(k, W) {
+      if (k - W < 0 || k + W > nBeats) return 0;
+      let d = 0;
+      for (let b = 0; b < NB; b++) {
+        let a = 0, c = 0;
+        for (let j = k - W; j < k; j++) a += bf[j * NB + b];
+        for (let j = k; j < k + W; j++) c += bf[j * NB + b];
+        d += Math.abs(c - a) / W;
+      }
+      return d;
+    }
+    const nov4 = new Float32Array(nBeats), nov16 = new Float32Array(nBeats);
+    for (let k = 0; k < nBeats; k++) { nov4[k] = novelty(k, 4); nov16[k] = novelty(k, 16); }
+
+    // Downbeat (posizione nella battuta): novità spettrale + kick
+    let bar = 0, barBest = -1;
+    for (let b = 0; b < 4; b++) {
+      let s = 0, cnt = 0;
+      for (let k = b; k < nBeats; k += 4) { const fi = beatFrame(k); s += nov4[k] + 0.3 * (fi >= 0 && fi < nFrames ? onsetLow[fi] : 0) / 50; cnt++; }
+      s /= Math.max(1, cnt);
+      if (s > barBest) { barBest = s; bar = b; }
+    }
+    // Inizio frase (blocchi da 32 beat = 8 battute)
+    let phrase = bar, phBest = -1;
+    for (let p = bar; p < 32; p += 4) {
+      let s = 0, cnt = 0;
+      for (let k = p; k < nBeats; k += 32) { s += nov16[k]; cnt++; }
+      s /= Math.max(1, cnt);
+      if (s > phBest) { phBest = s; phrase = p; }
+    }
+
+    // energia per frase e punti di mix
+    let maxE = 0; for (let k = 0; k < nBeats; k++) maxE = Math.max(maxE, bEnergy[k]);
+    const silence = maxE * 0.03;
+    let firstSound = 0; while (firstSound < nBeats - 1 && bEnergy[firstSound] < silence) firstSound++;
+    let lastSound = nBeats - 1; while (lastSound > 0 && bEnergy[lastSound] < silence) lastSound--;
+    const phrases = [];
+    for (let s = phrase - 32 * Math.floor(phrase / 32); s < nBeats; s += 32) {
+      if (s < 0) continue;
+      let e = 0, lo = 0, cnt = 0;
+      for (let k = s; k < Math.min(nBeats, s + 32); k++) { e += bEnergy[k]; lo += bLow[k]; cnt++; }
+      phrases.push({ beat: s, energy: cnt ? e / cnt : 0, low: cnt ? lo / cnt : 0 });
+    }
+    let pMax = 0, lMax = 0; phrases.forEach(p => { pMax = Math.max(pMax, p.energy); lMax = Math.max(lMax, p.low); });
+    phrases.forEach(p => { p.rel = pMax ? p.energy / pMax : 0; p.lowRel = lMax ? p.low / lMax : 0; p.full = p.rel >= 0.8 && p.lowRel >= 0.7; });
+    // intro: primo blocco "pieno" (energia >= 80% del massimo)
+    let introEnd = phrase;
+    for (const p of phrases) { if (p.full) { introEnd = p.beat; break; } }
+    // outro: ultima zona dopo l'ultimo blocco pieno
+    let outroStart = phrases.length ? phrases[phrases.length - 1].beat : lastSound;
+    for (let i = phrases.length - 1; i >= 0; i--) { if (phrases[i].full) { outroStart = i + 1 < phrases.length ? phrases[i + 1].beat : phrases[i].beat; break; } }
+    // primo downbeat con suono = punto di ingresso
+    let mixIn = bar; while (mixIn + 4 < nBeats && mixIn < firstSound - 1) mixIn += 4;
+    if (mixIn > firstSound) mixIn = Math.max(bar, mixIn - 4);
+
+    // waveform a 100 fps in 3 bande, normalizzata (percentile 99)
+    function norm8(a) {
+      const s = Float32Array.from(a).sort(); const p = s[Math.floor(s.length * 0.995)] || 1;
+      const out = new Uint8Array(a.length); for (let i = 0; i < a.length; i++) out[i] = Math.min(255, Math.round(255 * a[i] / p)); return out;
+    }
+    // energia 1-10 (volume medio + densità di attacchi)
+    let loud = 0, cntL = 0; for (let f = 0; f < nFrames; f++) { if (rms[f] > silence) { loud += rms[f]; cntL++; } }
+    loud = cntL ? loud / cntL : 0;
+    const loudDb = 20 * Math.log10(loud + 1e-9);
+    let dens = 0; for (let f = 0; f < nFrames; f++) dens += o[f]; dens /= nFrames;
+    const energy = Math.max(1, Math.min(10, Math.round((loudDb + 30) / 3 + dens / 6)));
+
+    const key = detectKey(y, sr);
+
+    return {
+      version: 4, duration, bpm, beatLen, firstBeat, nBeats, barOffset: bar, phraseOffset: phrase,
+      tempoConfidence, key, energy, loudDb,
+      introEnd, outroStart, mixIn, firstSoundBeat: firstSound, lastSoundBeat: lastSound,
+      lowBeats: (function () { const srt = Float32Array.from(bLow).sort(); const ref = srt[Math.floor(srt.length * 0.9)] || 1; const o8 = new Uint8Array(nBeats); for (let k = 0; k < nBeats; k++) o8[k] = Math.min(255, Math.round(200 * bLow[k] / ref)); return o8; })(),
+      phrases: phrases.map(p => ({ beat: p.beat, rel: +p.rel.toFixed(3), low: +p.lowRel.toFixed(3) })),
+      wave: { fps, low: norm8(wLow), mid: norm8(wMid), high: norm8(wHigh) }
+    };
+  }
+
+  return { analyze, camelotOf, keyName, NOTE, fft, decimate };
+})();
+
+if (typeof module !== 'undefined') module.exports = DJAnalysis;
+if (typeof self !== 'undefined' && typeof window === 'undefined' && typeof module === 'undefined') {
+  self.onmessage = function (e) {
+    const { id, mono, sr, opts } = e.data;
+    try {
+      const r = DJAnalysis.analyze(mono, sr, opts);
+      self.postMessage({ id, result: r }, [r.wave.low.buffer, r.wave.mid.buffer, r.wave.high.buffer]);
+    } catch (err) { self.postMessage({ id, error: String(err && err.stack || err) }); }
+  };
+}

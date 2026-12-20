@@ -1,0 +1,20 @@
+const puppeteer=require('puppeteer-core');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',userDataDir:'/tmp/mme'+Date.now(),args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+const p=await b.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('file://'+path.resolve('../dist/index.html'));
+await (await p.$('#fileInput')).uploadFile(...[0,1].map(i=>path.resolve(`t${i}.wav`)));
+await p.waitForFunction(()=>__dj.lib.tracks.length===2&&__dj.lib.tracks.every(t=>t.status==='pronto'),{timeout:60000});
+await p.evaluate(async()=>{await __dj.decks.A.load(__dj.lib.tracks[0]);await __dj.decks.B.load(__dj.lib.tracks[1]);await __dj.Automix.start();});
+await sleep(500);
+const g=()=>p.evaluate(()=>{const pl=__dj.Automix.plan,b=__dj.decks.B.a;return {inBeat:pl.inBeat,introEnd:b.introEnd,first:b.firstSoundBeat,on:[...document.querySelectorAll('[data-ent].on')].map(x=>x.dataset.ent).join()}});
+console.log('auto',JSON.stringify(await g()));
+await p.click('[data-ent="intro"]');await sleep(200);console.log('intro',JSON.stringify(await g()));
+await p.click('[data-ent="drop"]');await sleep(200);console.log('drop',JSON.stringify(await g()));
+await p.evaluate(()=>{__dj.decks.B.hot=[20,null,null,null];__dj.lib.tracks[1].hot=[20,null,null,null];});
+await p.click('[data-ent="cue"]');await sleep(200);console.log('cue@20s',JSON.stringify(await g()), await p.evaluate(()=>(20-__dj.decks.B.a.firstBeat)/__dj.decks.B.a.beatLen));
+// switch con intro e verifica posizione di B
+await p.click('[data-ent="intro"]');await sleep(100);
+await p.evaluate(()=>__dj.Automix.mixNow());
+await p.waitForFunction(()=>__dj.Automix.trans&&__dj.ctx.currentTime>__dj.Automix.trans.tStart+0.3,{timeout:30000});
+console.log('B beat dopo ingresso', await p.evaluate(()=>__dj.decks.B.beatOf(__dj.decks.B.pos).toFixed(1)));
+console.log('ERRS',errs);await p.evaluate(()=>{__dj.Automix.stop();__dj.decks.A.stop();__dj.decks.B.stop();});await b.close();})();

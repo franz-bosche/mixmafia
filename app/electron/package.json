@@ -1,0 +1,38 @@
+{
+  "name": "mixmafia",
+  "version": "0.1.0",
+  "description": "Prototipo software DJ: due deck, analisi BPM/tonalità, automix e suggerimenti mashup",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis",
+    "dist:mac": "electron-builder --mac dmg"
+  },
+  "build": {
+    "appId": "app.mixmafia",
+    "productName": "MixMafia",
+    "files": [
+      "main.js",
+      "index.html",
+      "icon.png"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": "nsis"
+    },
+    "mac": {
+      "icon": "icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "MixMafia-Setup.${ext}",
+      "shortcutName": "MixMafia"
+    }
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "author": "MixMafia"
+}

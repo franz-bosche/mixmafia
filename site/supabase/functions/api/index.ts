@@ -1,0 +1,297 @@
+// MixMafia API (Supabase Edge Function "api", verify_jwt = false: l'autenticazione la fa il codice).
+// Percorsi: /api/config | /api/start-trial | /api/billing | /api/webhook | /api/license | /api/device
+// Segreti: SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY sono automatici; la chiave Stripe è il secret STRIPE_SECRET_KEY
+// oppure, in alternativa, la riga stripe_secret_key di mm_settings.
+// Impostazioni non segrete e chiave privata della licenza stanno in public.mm_settings (leggibile solo dal service role).
+import Stripe from 'npm:stripe@23.4.0';
+import { createClient } from 'npm:@supabase/supabase-js@2.120.1';
+
+const TRIAL_DAYS = 30;
+const LICENSE_TTL = 7 * 24 * 3600;     // l'app resta Pro offline al massimo 7 giorni
+const MAX_DESKTOP_DEVICES = 3;
+const CODE_TTL_MIN = 15;
+const PRO = new Set(['trialing', 'active', 'past_due']);
+
+const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } });
+let _stripe: Stripe | null = null;
+const stripe = () => { if (!_stripe) throw new Error('Stripe non inizializzato'); return _stripe; };
+
+let _settings: Record<string, string> | null = null;
+let _settingsAt = 0;
+async function settings(): Promise<Record<string, string>> {
+  if (_settings && Date.now() - _settingsAt < 60e3) return _settings;
+  const { data } = await db.from('mm_settings').select('key,value');
+  const loaded: Record<string, string> = Object.fromEntries((data || []).map((r) => [r.key, r.value]));
+  _settings = loaded;
+  _settingsAt = Date.now();
+  return loaded;
+}
+const site = async () => ((await settings()).site_url || 'http://localhost:3000').replace(/\/$/, '');
+
+// --- HTTP ---
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type, apikey, x-client-info', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
+const json = (d: unknown, status = 200) => new Response(JSON.stringify(d), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...CORS } });
+const bearer = (req: Request) => { const h = req.headers.get('authorization') || ''; return h.startsWith('Bearer ') ? h.slice(7).trim() : null; };
+
+// --- crypto (WebCrypto) ---
+const enc = new TextEncoder();
+const b64u = (u: Uint8Array) => btoa(String.fromCharCode(...u)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const randomToken = (n = 32) => b64u(crypto.getRandomValues(new Uint8Array(n)));
+async function sha256(s: string) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join(''); }
+const ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function userCode() { const s = [...crypto.getRandomValues(new Uint8Array(8))].map((x) => ALPH[x % ALPH.length]).join(''); return s.slice(0, 4) + '-' + s.slice(4); }
+let _key: Promise<CryptoKey> | null = null;
+function licenseKey() {
+  return (_key ||= settings().then((s) => {
+    const pem = s.license_private_key.replace(/\\n/g, '\n').replace(/-----[^-]+-----/g, '').replace(/\s/g, '');
+    const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+    return crypto.subtle.importKey('pkcs8', der, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  }));
+}
+async function signLicense(payload: unknown) {
+  const body = b64u(enc.encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, await licenseKey(), enc.encode(body)));
+  return body + '.' + b64u(sig);           // WebCrypto firma già in formato r||s (P1363), come lo verifica l'app
+}
+
+// --- utenti ---
+async function userFromSession(req: Request) {
+  const t = bearer(req);
+  if (!t || t.startsWith('mmd_')) return null;
+  const { data, error } = await db.auth.getUser(t);
+  return error || !data?.user ? null : data.user;
+}
+async function userFromDevice(req: Request) {
+  const t = bearer(req);
+  if (!t || !t.startsWith('mmd_')) return null;
+  const { data } = await db.from('mm_devices').select('id,user_id,revoked_at').eq('token_hash', await sha256(t)).maybeSingle();
+  if (!data || data.revoked_at) return null;
+  await db.from('mm_devices').update({ last_seen_at: new Date().toISOString() }).eq('id', data.id);
+  return { id: data.user_id as string, email: undefined as string | undefined };
+}
+async function getProfile(id: string) {
+  const { data } = await db.from('mm_profiles').select('*').eq('id', id).maybeSingle();
+  if (data) return data;
+  const { data: c, error } = await db.from('mm_profiles').upsert({ id }).select('*').single();
+  if (error) throw error;
+  return c;
+}
+async function ensureCustomer(user: { id: string; email?: string }, p: any) {
+  if (p.stripe_customer_id) return p.stripe_customer_id as string;
+  const c = await stripe().customers.create({ email: user.email, metadata: { user_id: user.id } }, { idempotencyKey: 'customer-' + user.id });
+  await db.from('mm_profiles').update({ stripe_customer_id: c.id, updated_at: new Date().toISOString() }).eq('id', user.id);
+  p.stripe_customer_id = c.id;
+  return c.id;
+}
+async function issueDeviceToken(userId: string, name: string, kind: 'desktop' | 'web') {
+  const token = 'mmd_' + randomToken(32);
+  const now = new Date().toISOString();
+  if (kind === 'web') {
+    await db.from('mm_devices').update({ revoked_at: now }).eq('user_id', userId).eq('kind', 'web').is('revoked_at', null);
+  } else {
+    const { data: act } = await db.from('mm_devices').select('id').eq('user_id', userId).eq('kind', 'desktop').is('revoked_at', null).order('created_at', { ascending: true });
+    const extra = (act?.length || 0) - (MAX_DESKTOP_DEVICES - 1);
+    if (extra > 0) await db.from('mm_devices').update({ revoked_at: now }).in('id', act!.slice(0, extra).map((d) => d.id));
+  }
+  const { error } = await db.from('mm_devices').insert({ user_id: userId, token_hash: await sha256(token), name: (name || '').slice(0, 80), kind });
+  if (error) throw error;
+  return token;
+}
+
+// --- piano ---
+function planFromProfile(p: any) {
+  const status = p?.sub_status || 'none';
+  return {
+    plan: PRO.has(status) ? 'pro' : 'free', status, trial: status === 'trialing',
+    until: p?.period_end ? Math.floor(new Date(p.period_end).getTime() / 1000) : null,
+    trialUsed: !!p?.trial_used, cancelAtPeriodEnd: !!p?.cancel_at_period_end, hasPaymentMethod: !!p?.has_payment_method,
+  };
+}
+async function syncSubscription(sub: any) {
+  const customerId = typeof sub.customer === 'string' ? sub.customer : sub.customer?.id;
+  const end = sub.status === 'trialing' && sub.trial_end ? sub.trial_end : (sub.items?.data?.[0]?.current_period_end ?? sub.current_period_end ?? null);
+  const row: Record<string, unknown> = {
+    sub_id: sub.id, sub_status: sub.status, period_end: end ? new Date(end * 1000).toISOString() : null,
+    cancel_at_period_end: !!sub.cancel_at_period_end, has_payment_method: !!(sub.default_payment_method || sub.default_source),
+    updated_at: new Date().toISOString(),
+  };
+  if (sub.trial_end) row.trial_used = true;
+  const uid = sub.metadata?.user_id;
+  const sel = db.from('mm_profiles').select('id,sub_id,sub_status,has_payment_method');
+  const { data: prof } = await (uid ? sel.eq('id', uid) : sel.eq('stripe_customer_id', customerId)).maybeSingle();
+  if (!prof) return;
+  // un evento in ritardo di un vecchio abbonamento non sovrascrive quello nuovo ancora valido
+  if (prof.sub_id && prof.sub_id !== sub.id && PRO.has(prof.sub_status) && !PRO.has(sub.status)) return;
+  if (prof.has_payment_method) row.has_payment_method = true;
+  const { error } = await db.from('mm_profiles').update(row).eq('id', prof.id);
+  if (error) throw error;
+}
+
+
+// --- configurazione Stripe automatica (una volta sola, idempotente) ---
+// Crea prodotto + prezzo 12 €/mese, configurazione del portale clienti e webhook, e li salva in mm_settings.
+let _setup: Promise<void> | null = null;
+async function putSetting(key: string, value: string) {
+  await db.from('mm_settings').upsert({ key, value });
+  if (_settings) _settings[key] = value;
+}
+function ensureStripe() {
+  return (_setup ||= (async () => {
+    const s = await settings();
+    const key = Deno.env.get('STRIPE_SECRET_KEY') || s.stripe_secret_key;
+    if (!key) throw new Error('Chiave Stripe mancante');
+    _stripe ||= new Stripe(key, { httpClient: Stripe.createFetchHttpClient() });
+    const mode = key.startsWith('sk_live') || key.startsWith('rk_live') ? 'live' : 'test';
+    if (s.stripe_mode === mode && s.stripe_price_id && s.stripe_portal_config && s.stripe_webhook_id) return;
+    const st = stripe();
+    const LK = 'mixmafia_pro_monthly';
+    let price = (await st.prices.list({ lookup_keys: [LK], active: true, limit: 1 })).data[0];
+    if (!price) {
+      const product = await st.products.create({ name: 'MixMafia Pro', description: 'Automix, mashup e registrazione del mix' });
+      price = await st.prices.create({ product: product.id, currency: 'eur', unit_amount: 1200, recurring: { interval: 'month' }, tax_behavior: 'inclusive', lookup_key: LK });
+    }
+    const portal = await st.billingPortal.configurations.create({
+      business_profile: { headline: 'MixMafia: gestisci il tuo abbonamento Pro' },
+      features: {
+        payment_method_update: { enabled: true },
+        invoice_history: { enabled: true },
+        customer_update: { enabled: true, allowed_updates: ['email', 'address', 'tax_id'] },
+        subscription_cancel: { enabled: true, mode: 'at_period_end' },
+      },
+    });
+    const hookUrl = Deno.env.get('SUPABASE_URL') + '/functions/v1/api/webhook';
+    const hooks = (await st.webhookEndpoints.list({ limit: 100 })).data.filter((h) => h.url === hookUrl);
+    const hook = hooks[0] || await st.webhookEndpoints.create({
+      url: hookUrl, description: 'MixMafia',
+      enabled_events: ['customer.subscription.created', 'customer.subscription.updated', 'customer.subscription.deleted', 'customer.subscription.paused', 'customer.subscription.resumed', 'customer.subscription.trial_will_end', 'checkout.session.completed', 'customer.updated'],
+    });
+    await putSetting('stripe_price_id', price.id);
+    await putSetting('stripe_portal_config', portal.id);
+    await putSetting('stripe_webhook_id', hook.id);
+    await putSetting('stripe_mode', mode);
+  })().catch((e) => { _setup = null; throw e; }));
+}
+
+// --- rotte ---
+const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
+  async config() {
+    let stripeReady = false;
+    try { await ensureStripe(); stripeReady = true; } catch (e) { console.error('setup Stripe', e); }
+    const s = await settings();
+    return json({ stripeReady, supabaseUrl: Deno.env.get('SUPABASE_URL'), supabaseAnonKey: s.supabase_anon_key || '', downloadWin: s.download_win || '', downloadMac: s.download_mac || '' });
+  },
+
+  // Avvia la prova Pro di 30 giorni senza carta. A fine prova senza carta l'abbonamento va in pausa = Free.
+  async 'start-trial'(req) {
+    const user = await userFromSession(req);
+    if (!user) return json({ error: 'Accesso richiesto' }, 401);
+    if (!user.email_confirmed_at) return json({ error: 'Conferma prima la tua email' }, 403);
+    const p = await getProfile(user.id);
+    if (p.trial_used || p.sub_id) return json(planFromProfile(p));
+    await ensureStripe();
+    const customer = await ensureCustomer(user, p);
+    const sub = await stripe().subscriptions.create({
+      customer, items: [{ price: (await settings()).stripe_price_id }],
+      trial_period_days: TRIAL_DAYS,
+      trial_settings: { end_behavior: { missing_payment_method: 'pause' } },
+      payment_settings: { save_default_payment_method: 'on_subscription' },
+      metadata: { user_id: user.id },
+    }, { idempotencyKey: 'trial-' + user.id });
+    await db.from('mm_profiles').update({ trial_used: true }).eq('id', user.id);
+    await syncSubscription(sub);
+    return json(planFromProfile(await getProfile(user.id)));
+  },
+
+  // subscribe: prova/pausa/attivo → portale Stripe (aggiungi carta, riattiva); altrimenti Checkout 12 €/mese.
+  async billing(req, b) {
+    const user = await userFromSession(req);
+    if (!user) return json({ error: 'Accesso richiesto' }, 401);
+    await ensureStripe();
+    const p = await getProfile(user.id);
+    const customer = await ensureCustomer(user, p);
+    const back = (await site()) + '/account?ok=1';
+    if (b.action === 'portal' || ['trialing', 'paused', 'active', 'past_due', 'unpaid'].includes(p.sub_status)) {
+      const s = await stripe().billingPortal.sessions.create({ customer, return_url: back, configuration: (await settings()).stripe_portal_config });
+      return json({ url: s.url });
+    }
+    if (b.action !== 'subscribe') return json({ error: 'Azione non valida' }, 400);
+    const s = await stripe().checkout.sessions.create({
+      mode: 'subscription', customer, line_items: [{ price: (await settings()).stripe_price_id, quantity: 1 }],
+      subscription_data: { metadata: { user_id: user.id } }, allow_promotion_codes: true,
+      success_url: back, cancel_url: (await site()) + '/account', locale: 'it',
+    });
+    return json({ url: s.url });
+  },
+
+  // Webhook Stripe: invece della firma rilegge l'evento da Stripe con la chiave segreta (un evento falso non esiste lì).
+  async webhook(_req, b) {
+    if (typeof b.id !== 'string' || !b.id.startsWith('evt_')) return json({ error: 'Evento non valido' }, 400);
+    await ensureStripe();
+    const ev: any = await stripe().events.retrieve(b.id);
+    const o = ev.data.object;
+    if (ev.type.startsWith('customer.subscription.')) await syncSubscription(await stripe().subscriptions.retrieve(o.id));
+    else if (ev.type === 'checkout.session.completed' && o.subscription) await syncSubscription(await stripe().subscriptions.retrieve(o.subscription));
+    else if (ev.type === 'customer.updated') {
+      const has = !!(o.invoice_settings?.default_payment_method || o.default_source);
+      await db.from('mm_profiles').update({ has_payment_method: has, updated_at: new Date().toISOString() }).eq('stripe_customer_id', o.id);
+    }
+    return json({ received: true });
+  },
+
+  // Stato del piano + licenza firmata che l'app verifica anche offline.
+  async license(req) {
+    const user = (await userFromDevice(req)) || (await userFromSession(req));
+    if (!user) return json({ error: 'Dispositivo non collegato' }, 401);
+    const info = planFromProfile(await getProfile(user.id));
+    const now = Math.floor(Date.now() / 1000);
+    const license = await signLicense({ v: 1, sub: user.id, plan: info.plan, status: info.status, trial: info.trial, until: info.until, iat: now, exp: now + LICENSE_TTL });
+    return json({ ...info, email: user.email, license });
+  },
+
+  // Collegamento app ↔ account con codice da confermare sul sito.
+  async device(req, b) {
+    if (b.action === 'start') {
+      const device_code = randomToken(32);
+      for (let i = 0; i < 5; i++) {
+        const code = userCode();
+        const { error } = await db.from('mm_device_codes').insert({ user_code: code, device_code_hash: await sha256(device_code), name: String(b.name || 'MixMafia').slice(0, 80), expires_at: new Date(Date.now() + CODE_TTL_MIN * 60e3).toISOString() });
+        if (!error) return json({ user_code: code, device_code, verify_url: (await site()) + '/collega?code=' + code, interval: 3, expires_in: CODE_TTL_MIN * 60 });
+      }
+      return json({ error: 'Riprova' }, 500);
+    }
+    if (b.action === 'poll') {
+      if (!b.device_code) return json({ error: 'device_code mancante' }, 400);
+      const { data: row } = await db.from('mm_device_codes').select('*').eq('device_code_hash', await sha256(b.device_code)).maybeSingle();
+      if (!row || new Date(row.expires_at) < new Date()) return json({ error: 'Codice scaduto' }, 410);
+      if (!row.user_id) return json({ pending: true });
+      await db.from('mm_device_codes').delete().eq('user_code', row.user_code);
+      return json({ device_token: await issueDeviceToken(row.user_id, row.name, 'desktop') });
+    }
+    const user = await userFromSession(req);
+    if (!user) return json({ error: 'Accesso richiesto' }, 401);
+    if (b.action === 'approve') {
+      const code = String(b.user_code || '').toUpperCase().trim();
+      const { data: row } = await db.from('mm_device_codes').select('user_code,expires_at,user_id').eq('user_code', code).maybeSingle();
+      if (!row || new Date(row.expires_at) < new Date()) return json({ error: 'Codice non valido o scaduto' }, 404);
+      if (row.user_id && row.user_id !== user.id) return json({ error: 'Codice già usato' }, 409);
+      await db.from('mm_device_codes').update({ user_id: user.id }).eq('user_code', code);
+      return json({ ok: true });
+    }
+    if (b.action === 'web') return json({ device_token: await issueDeviceToken(user.id, 'Web player', 'web') });
+    return json({ error: 'Azione non valida' }, 400);
+  },
+};
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  const name = new URL(req.url).pathname.split('/').filter(Boolean).pop() || '';
+  const fn = routes[name];
+  if (!fn) return json({ error: 'Non trovato' }, 404);
+  try {
+    const b = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+    return await fn(req, b);
+  } catch (e) {
+    console.error(e);
+    return json({ error: 'Errore del server' }, 500);
+  }
+});

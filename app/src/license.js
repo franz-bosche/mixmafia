@@ -93,7 +93,7 @@
     if (!btn) {
       btn = document.createElement('button');
       btn.id = 'mmPlan'; btn.className = 'pill-btn';
-      btn.onclick = () => (localStorage.getItem(K.dev) ? window.open(SITE + '/account', '_blank') : link());
+      btn.onclick = () => (localStorage.getItem(K.dev) ? window.open(SITE + '/account' + (PLAN.tier === 'pro' && !(current?.trial) ? '' : '?pay=1'), '_blank') : link());
       const help = document.getElementById('helpBtn');
       help ? help.before(btn) : document.querySelector('header')?.append(btn);
     }
@@ -132,5 +132,5 @@
   apply().then(refresh);
   setInterval(refresh, REFRESH_MS);
   // tornando all'app dopo aver pagato sul sito, ricontrolla subito
-  window.addEventListener('focus', () => { if (Date.now() - Number(localStorage.getItem(K.seen) || 0) > 60e3) refresh(); });
+  window.addEventListener('focus', () => { if (Date.now() - Number(localStorage.getItem(K.seen) || 0) > 5e3) refresh(); });
 })();

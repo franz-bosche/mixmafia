@@ -178,7 +178,7 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
     let stripeReady = false;
     try { await ensureStripe(); stripeReady = true; } catch (e) { console.error('setup Stripe', e); }
     const s = await settings();
-    return json({ stripeReady, supabaseUrl: Deno.env.get('SUPABASE_URL'), supabaseAnonKey: s.supabase_anon_key || '', downloadWin: s.download_win || '', downloadMac: s.download_mac || '' });
+    return json({ stripeReady, supabaseUrl: Deno.env.get('SUPABASE_URL'), supabaseAnonKey: s.supabase_anon_key || '', stripePublishableKey: s.stripe_publishable_key || '', downloadWin: s.download_win || '', downloadMac: s.download_mac || '' });
   },
 
   // Avvia la prova Pro di 30 giorni senza carta. A fine prova senza carta l'abbonamento va in pausa = Free.
@@ -236,6 +236,49 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
       await db.from('mm_profiles').update({ has_payment_method: has, updated_at: new Date().toISOString() }).eq('stripe_customer_id', o.id);
     }
     return json({ received: true });
+  },
+
+  // Pagamento dentro MixMafia (finestra con Stripe Payment Element, senza uscire dal sito/app).
+  // 1) setup-intent: prepara il salvataggio della carta  2) activate: usa la carta per la prova, la riattivazione o un nuovo abbonamento.
+  async 'setup-intent'(req) {
+    const user = await userFromSession(req);
+    if (!user) return json({ error: 'Accesso richiesto' }, 401);
+    await ensureStripe();
+    const p = await getProfile(user.id);
+    const customer = await ensureCustomer(user, p);
+    const si = await stripe().setupIntents.create({ customer, usage: 'off_session', automatic_payment_methods: { enabled: true }, metadata: { user_id: user.id } });
+    return json({ clientSecret: si.client_secret, publishableKey: (await settings()).stripe_publishable_key || '', plan: planFromProfile(p) });
+  },
+
+  async activate(req, b) {
+    const user = await userFromSession(req);
+    if (!user) return json({ error: 'Accesso richiesto' }, 401);
+    await ensureStripe();
+    const p = await getProfile(user.id);
+    const customer = await ensureCustomer(user, p);
+    const si = await stripe().setupIntents.retrieve(String(b.setupIntent || ''));
+    if (si.customer !== customer || si.status !== 'succeeded' || !si.payment_method) return json({ error: 'Carta non confermata' }, 400);
+    const pm = typeof si.payment_method === 'string' ? si.payment_method : si.payment_method.id;
+    await stripe().customers.update(customer, { invoice_settings: { default_payment_method: pm } });
+    let sub: any = p.sub_id ? await stripe().subscriptions.retrieve(p.sub_id) : null;
+    try {
+      if (sub && ['trialing', 'active', 'past_due', 'unpaid'].includes(sub.status)) {
+        sub = await stripe().subscriptions.update(sub.id, { default_payment_method: pm, cancel_at_period_end: false });
+      } else if (sub && sub.status === 'paused') {
+        await stripe().subscriptions.update(sub.id, { default_payment_method: pm });
+        sub = await stripe().subscriptions.resume(sub.id);
+      } else {
+        sub = await stripe().subscriptions.create({
+          customer, items: [{ price: (await settings()).stripe_price_id }], default_payment_method: pm,
+          payment_behavior: 'error_if_incomplete', metadata: { user_id: user.id },
+        }, { idempotencyKey: 'sub-' + si.id });
+      }
+    } catch (e: any) {
+      return json({ error: e?.message ? 'Pagamento non riuscito: ' + e.message : 'Pagamento non riuscito' }, 402);
+    }
+    await db.from('mm_profiles').update({ has_payment_method: true }).eq('id', user.id);
+    await syncSubscription(sub);
+    return json(planFromProfile(await getProfile(user.id)));
   },
 
   // Stato del piano + licenza firmata che l'app verifica anche offline.

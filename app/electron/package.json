@@ -28,11 +28,21 @@
       "perMachine": false,
       "artifactName": "MixMafia-Setup.${ext}",
       "shortcutName": "MixMafia"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "vegavegavega333",
+        "repo": "mixmafia"
+      }
+    ]
   },
   "devDependencies": {
     "electron": "^33.0.0",
     "electron-builder": "^25.1.8"
   },
-  "author": "MixMafia"
+  "author": "MixMafia",
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  }
 }

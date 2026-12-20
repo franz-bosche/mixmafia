@@ -1,9 +1,11 @@
 name: App Windows
 # Compila l'installer MixMafia-Setup.exe e lo pubblica nei Release.
-# Parte da solo con un tag (es. v0.2.0) oppure a mano da Actions → "App Windows" → Run workflow.
+# Ogni build ha versione 0.1.<numero build>: l'app installata la trova da sola (electron-updater) e si aggiorna.
+# Parte da solo a ogni modifica dell'app su main, oppure a mano da Actions → "App Windows" → Run workflow.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['app/**', '.github/workflows/windows.yml']
   workflow_dispatch:
 permissions:
   contents: write
@@ -27,12 +29,16 @@ jobs:
         working-directory: app/electron
         shell: bash
         run: |
+          npm version "0.1.${{ github.run_number }}" --no-git-tag-version --allow-same-version
           npm install --no-audit --no-fund
           npx electron-builder --win nsis --publish never
       - name: Pubblica nei Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
-          name: MixMafia ${{ github.ref_type == 'tag' && github.ref_name || format('build {0}', github.run_number) }}
-          files: app/electron/dist/MixMafia-Setup.exe
+          tag_name: v0.1.${{ github.run_number }}
+          name: MixMafia 0.1.${{ github.run_number }}
+          files: |
+            app/electron/dist/MixMafia-Setup.exe
+            app/electron/dist/MixMafia-Setup.exe.blockmap
+            app/electron/dist/latest.yml
           make_latest: true

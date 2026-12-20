@@ -263,7 +263,8 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
     let sub: any = p.sub_id ? await stripe().subscriptions.retrieve(p.sub_id) : null;
     try {
       if (sub && ['trialing', 'active', 'past_due', 'unpaid'].includes(sub.status)) {
-        sub = await stripe().subscriptions.update(sub.id, { default_payment_method: pm, cancel_at_period_end: false });
+        // solo cambio carta: non tocca una disdetta già programmata
+        sub = await stripe().subscriptions.update(sub.id, b.mode === 'card' ? { default_payment_method: pm } : { default_payment_method: pm, cancel_at_period_end: false });
       } else if (sub && sub.status === 'paused') {
         await stripe().subscriptions.update(sub.id, { default_payment_method: pm });
         sub = await stripe().subscriptions.resume(sub.id);
@@ -279,6 +280,37 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
     await db.from('mm_profiles').update({ has_payment_method: true }).eq('id', user.id);
     await syncSubscription(sub);
     return json(planFromProfile(await getProfile(user.id)));
+  },
+
+  // Gestione abbonamento dentro MixMafia: info (carta + ricevute), cancel (disdetta a fine periodo), resume (annulla la disdetta).
+  async subscription(req, b) {
+    const user = await userFromSession(req);
+    if (!user) return json({ error: 'Accesso richiesto' }, 401);
+    await ensureStripe();
+    const p = await getProfile(user.id);
+    if (!p.sub_id) return json({ error: 'Nessun abbonamento' }, 404);
+    if (b.action === 'cancel' || b.action === 'resume') {
+      const sub = await stripe().subscriptions.update(p.sub_id, { cancel_at_period_end: b.action === 'cancel' });
+      await syncSubscription(sub);
+      return json({ plan: planFromProfile(await getProfile(user.id)) });
+    }
+    const customer = await ensureCustomer(user, p);
+    const [sub, invoices] = await Promise.all([
+      stripe().subscriptions.retrieve(p.sub_id, { expand: ['default_payment_method'] }),
+      stripe().invoices.list({ customer, limit: 12 }),
+    ]);
+    let pm: any = sub.default_payment_method;
+    if (!pm) {
+      const c: any = await stripe().customers.retrieve(customer, { expand: ['invoice_settings.default_payment_method'] });
+      pm = c?.invoice_settings?.default_payment_method || null;
+    }
+    const card = pm && typeof pm === 'object'
+      ? (pm.card ? { brand: pm.card.brand, last4: pm.card.last4, exp: String(pm.card.exp_month).padStart(2, '0') + '/' + String(pm.card.exp_year).slice(-2) } : { brand: pm.type, last4: '', exp: '' })
+      : null;
+    return json({
+      plan: planFromProfile(p), card,
+      invoices: invoices.data.filter((i) => (i.total || 0) > 0).map((i) => ({ date: i.created, amount: i.total, currency: i.currency, status: i.status, url: i.hosted_invoice_url, pdf: i.invoice_pdf })),
+    });
   },
 
   // Stato del piano + licenza firmata che l'app verifica anche offline.

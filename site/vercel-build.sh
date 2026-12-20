@@ -7,4 +7,10 @@ rm -rf out && mkdir -p out/player
 cp -r site/public/. out/
 node app/build.js --api="$API" --site="$SITE"
 cp app/dist/index.html out/player/index.html
+# web player installabile come app (PWA): manifest, icona, service worker
+PWA='<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0b0b0f"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"><script src="/pwa.js" defer></script>'
+python3 - "$PWA" <<'PY' || node -e 'const f="out/player/index.html",fs=require("fs");fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace("</head>",process.argv[1]+"</head>"))' "$PWA"
+import sys; f='out/player/index.html'; s=open(f,encoding='utf-8').read(); open(f,'w',encoding='utf-8').write(s.replace('</head>', sys.argv[1]+'</head>',1))
+PY
+grep -q 'manifest.webmanifest' out/player/index.html
 echo "Sito pronto in out/ (player incluso)"

@@ -3,9 +3,10 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Il tuo account · MixMafia</title>
 <link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css">
+<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#0b0b0f"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png"><script src="/pwa.js" defer></script>
 </head><body>
 <div class="wrap">
-  <nav><a href="/"><img src="/logo.svg" alt="MixMafia"></a><span class="sp"></span><button id="logout" class="btn ghost sm hidden">Esci</button><span class="name">MixMafia</span></nav>
+  <nav><a href="/"><img src="/logo.svg" alt="MixMafia"></a><span class="sp"></span><button class="btn ghost sm" data-install hidden>Installa app</button><button id="logout" class="btn ghost sm hidden">Esci</button><span class="name">MixMafia</span></nav>
 
   <!-- accesso / iscrizione -->
   <section id="auth" class="box card hidden">
@@ -33,10 +34,12 @@
     <div class="card" style="margin-top:18px">
       <h3>Usa MixMafia</h3>
       <div class="dl">
-        <a id="dlWin" class="btn" href="#">Scarica per Windows (.exe)</a>
-        <button id="openWeb" class="btn ghost">Apri il web player</button>
+        <button id="openWeb" class="btn grad">Apri MixMafia</button>
+        <button class="btn ghost" data-install hidden>Installa come app</button>
+        <a id="dlWin" class="btn ghost" href="#">Scarica per Windows (.exe)</a>
       </div>
-      <p class="small" style="margin-top:14px">Al primo avvio l'app ti mostra un codice: confermalo qui e resta collegata al tuo account (fino a 3 computer). Il web player funziona in Chrome o Edge ed è un po' meno reattivo dell'app.</p>
+      <p class="small" data-install-ios hidden style="margin-top:12px">Su iPhone e iPad: tocca Condividi e poi "Aggiungi alla schermata Home".</p>
+      <p class="small" style="margin-top:14px">MixMafia funziona in Chrome o Edge. Con "Installa come app" la trovi tra i programmi del computer, con la sua icona e in una finestra tutta sua, e si aggiorna da sola. L'app per Windows (.exe) è un'alternativa: al primo avvio ti mostra un codice da confermare qui. Puoi collegare fino a 3 computer.</p>
     </div>
     <p class="small" style="text-align:center;margin-top:18px" id="who"></p>
     <div class="msg" id="meMsg"></div>

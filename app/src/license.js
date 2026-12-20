@@ -101,7 +101,7 @@
     const days = current?.until ? Math.max(0, Math.ceil((current.until * 1000 - Date.now()) / 864e5)) : null;
     btn.textContent = !linked ? 'Accedi'
       : PLAN.tier !== 'pro' ? 'Free · Passa a Pro'
-      : current.trial ? `Pro · prova ${days} gg` : 'Pro';
+      : current.trial ? `Pro · prova ${days} gg` : current.status === 'invite' ? 'Pro · invito' : 'Pro';
     btn.title = !linked ? 'Collega MixMafia al tuo account' : 'Gestisci il tuo piano sul sito';
     btn.style.cssText = PLAN.tier === 'pro' && linked ? 'background:linear-gradient(120deg,#3fa2ff,#a78bfa 50%,#ff7a3d);color:#fff;border-color:transparent' : '';
   }
@@ -128,7 +128,24 @@
     };
   }
 
-  window.MixMafiaLicense = { refresh, link, get state() { return { tier: PLAN.tier, license: current }; } };
+  // Codice invito (per le Impostazioni): lo controlla il server, poi arriva una licenza firmata come le altre.
+  // Ritorna { ok, message, until? (secondi unix, se il Pro scade), tier?, needLink? }.
+  async function redeem(code) {
+    const dev = localStorage.getItem(K.dev);
+    if (!dev) { const m = 'Prima collega MixMafia al tuo account (pulsante "Accedi" in alto).'; return { ok: false, needLink: true, message: m, error: m }; }
+    try {
+      const { status, data } = await call('redeem', { code: String(code || '').trim() }, dev);
+      if (status === 401) { const m = 'Questo computer non è più collegato: premi "Accedi" in alto.'; return { ok: false, needLink: true, message: m, error: m }; }
+      if (!data.license) { const m = data.error || 'Codice non valido'; return { ok: false, message: m, error: m }; }
+      localStorage.setItem(K.lic, data.license);
+      await apply();
+      const until = data.inviteUntil || undefined;
+      const message = 'Codice attivato: MixMafia Pro ' + (until ? 'fino al ' + new Date(until * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : 'senza scadenza');
+      return { ok: true, message, until, tier: PLAN.tier };
+    } catch { const m = 'Non riesco a contattare il server MixMafia.'; return { ok: false, message: m, error: m }; }
+  }
+
+  window.MixMafiaLicense = { refresh, link, redeem, get linked() { return !!localStorage.getItem(K.dev); }, get state() { return { tier: PLAN.tier, license: current }; } };
   apply().then(refresh);
   setInterval(refresh, REFRESH_MS);
   // tornando all'app dopo aver pagato sul sito, ricontrolla subito

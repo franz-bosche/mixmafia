@@ -52,7 +52,11 @@ function renderPlan(p) {
   $('#planBadge').className = 'badge' + (pro ? ' pro' : '');
   const btn = $('#billBtn'); btn.classList.remove('hidden'); btn.className = 'btn grad';
   let text = '', note = '';
-  if (p.trial) {
+  if (p.status === 'invite') {
+    $('#planBadge').textContent = 'Pro · invito';
+    text = p.inviteUntil ? `Hai MixMafia Pro grazie a un invito, fino al ${fmt(p.inviteUntil)}.` : 'Hai MixMafia Pro grazie a un invito, senza scadenza.';
+    btn.classList.add('hidden'); note = '';
+  } else if (p.trial) {
     text = `Prova gratuita: ancora ${daysLeft(p.until)} giorni (fino al ${fmt(p.until)}). Automix, mashup e registrazione sono attivi.`;
     if (p.hasPaymentMethod) { btn.textContent = 'Gestisci abbonamento'; btn.dataset.a = 'portal'; btn.className = 'btn ghost'; note = `Dal ${fmt(p.until)} paghi 12 € al mese. Disdici quando vuoi.`; }
     else { btn.textContent = 'Aggiungi una carta per continuare dopo la prova'; btn.dataset.a = 'subscribe'; note = 'Senza carta, a fine prova MixMafia torna Free: niente automix e mashup.'; }
@@ -195,6 +199,18 @@ async function manageModal() {
   }
   await load();
 }
+$('#codeForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const code = $('#codeIn').value.trim();
+  if (!code) return;
+  const b = $('#codeForm button'); b.disabled = true;
+  try {
+    const p = await api('redeem', { code });
+    renderPlan(p); $('#codeIn').value = '';
+    msg($('#meMsg'), 'Codice attivato: benvenuto in MixMafia Pro!');
+  } catch (err) { msg($('#meMsg'), err.message, true); }
+  b.disabled = false;
+};
 $('#openWeb').onclick = async () => {
   try {
     const { device_token } = await api('device', { action: 'web' });
@@ -206,7 +222,7 @@ $('#openWeb').onclick = async () => {
 async function show() {
   const s = await session();
   if (!s) { $('#auth').classList.remove('hidden'); $('#me').classList.add('hidden'); authMode(); return; }
-  if (next && next.startsWith('/')) { location.href = next; return; }
+  if (next && next.startsWith('/') && !next.startsWith('//')) { location.href = next; return; }
   $('#auth').classList.add('hidden'); $('#me').classList.remove('hidden'); $('#logout').classList.remove('hidden');
   $('#who').textContent = 'Accesso come ' + s.user.email;
   if (cfg.downloadWin) $('#dlWin').href = cfg.downloadWin; else { $('#dlWin').removeAttribute('href'); $('#dlWin').textContent = 'Versione Windows in arrivo'; $('#dlWin').classList.add('ghost'); }
@@ -218,6 +234,7 @@ async function show() {
       history.replaceState(null, '', '/account');
     }
     renderPlan(p);
+    if (p.admin) $('#adminLink').classList.remove('hidden');
     setTimeout(() => loadStripe().catch(() => {}), 300);   // pronto prima del clic
     if (params.has('pay') && (p.plan !== 'pro' || (p.trial && !p.hasPaymentMethod))) payModal().catch((e) => msg($('#meMsg'), e.message, true));
     if (params.has('ok')) msg($('#meMsg'), 'Fatto. Se hai appena pagato, lo stato si aggiorna entro qualche secondo.');

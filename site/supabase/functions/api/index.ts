@@ -101,10 +101,17 @@ async function issueDeviceToken(userId: string, name: string, kind: 'desktop' | 
 // --- piano ---
 function planFromProfile(p: any) {
   const status = p?.sub_status || 'none';
-  return {
-    plan: PRO.has(status) ? 'pro' : 'free', status, trial: status === 'trialing',
-    until: p?.period_end ? Math.floor(new Date(p.period_end).getTime() / 1000) : null,
+  const invite = !!p?.comp_active && (!p.comp_until || new Date(p.comp_until) > new Date());
+  const inviteUntil = invite && p.comp_until ? Math.floor(new Date(p.comp_until).getTime() / 1000) : null;
+  const base = {
     trialUsed: !!p?.trial_used, cancelAtPeriodEnd: !!p?.cancel_at_period_end, hasPaymentMethod: !!p?.has_payment_method,
+    hasSubscription: !!p?.sub_id, invite, inviteUntil,
+  };
+  // Pro regalato con un codice invito: vale finché lo decide l'admin (o fino alla data scelta)
+  if (invite && !PRO.has(status)) return { ...base, plan: 'pro', status: 'invite', trial: false, until: inviteUntil };
+  return {
+    ...base, plan: PRO.has(status) ? 'pro' : 'free', status, trial: status === 'trialing',
+    until: p?.period_end ? Math.floor(new Date(p.period_end).getTime() / 1000) : null,
   };
 }
 async function syncSubscription(sub: any) {
@@ -171,6 +178,16 @@ function ensureStripe() {
     await putSetting('stripe_mode', mode);
   })().catch((e) => { _setup = null; throw e; }));
 }
+
+async function licenseFor(user: { id: string; email?: string }) {
+  const info = planFromProfile(await getProfile(user.id));
+  const now = Math.floor(Date.now() / 1000);
+  const license = await signLicense({ v: 1, sub: user.id, plan: info.plan, status: info.status, trial: info.trial, until: info.until, iat: now, exp: now + LICENSE_TTL });
+  const admin = ((await settings()).admin_user_ids || '').split(',').map((x) => x.trim()).includes(user.id);
+  return { ...info, email: user.email, license, ...(admin ? { admin: true } : {}) };
+}
+const normCode = (c: unknown) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^MM(?=[A-Z0-9]{12}$)/, '');
+const failures = new Map<string, { n: number; t: number }>();
 
 // --- rotte ---
 const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
@@ -317,10 +334,82 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
   async license(req) {
     const user = (await userFromDevice(req)) || (await userFromSession(req));
     if (!user) return json({ error: 'Dispositivo non collegato' }, 401);
-    const info = planFromProfile(await getProfile(user.id));
-    const now = Math.floor(Date.now() / 1000);
-    const license = await signLicense({ v: 1, sub: user.id, plan: info.plan, status: info.status, trial: info.trial, until: info.until, iat: now, exp: now + LICENSE_TTL });
-    return json({ ...info, email: user.email, license });
+    return json(await licenseFor(user));
+  },
+
+  // Codice invito: Pro gratis senza carta. Monouso, controllato qui sul server (l'app non può inventarselo).
+  async redeem(req, b) {
+    const user = (await userFromDevice(req)) || (await userFromSession(req));
+    if (!user) return json({ error: 'Collega prima MixMafia al tuo account' }, 401);
+    const f = failures.get(user.id);
+    if (f && f.n >= 5 && Date.now() - f.t < 15 * 60e3) return json({ error: 'Troppi tentativi: riprova tra 15 minuti' }, 429);
+    const code = normCode(b.code);
+    const { data: row } = code ? await db.from('mm_invite_codes').select('*').eq('code_hash', await sha256(code)).maybeSingle() : { data: null };
+    if (!row || row.revoked_at || (row.redeemed_by && row.redeemed_by !== user.id)) {
+      failures.set(user.id, { n: (f && Date.now() - f.t < 15 * 60e3 ? f.n : 0) + 1, t: Date.now() });
+      return json({ error: 'Codice non valido o già usato' }, 404);
+    }
+    if (!row.redeemed_by) {
+      const { data: took } = await db.from('mm_invite_codes').update({ redeemed_by: user.id, redeemed_at: new Date().toISOString() })
+        .eq('id', row.id).is('redeemed_by', null).select('id');
+      if (!took?.length) return json({ error: 'Codice già usato' }, 409);
+      const p = await getProfile(user.id);
+      const newUntil = row.days ? new Date(Date.now() + row.days * 864e5) : null;
+      const keep = p.comp_active && (!p.comp_until || (newUntil && new Date(p.comp_until) > newUntil));
+      if (!keep) await db.from('mm_profiles').update({ comp_active: true, comp_until: newUntil?.toISOString() ?? null, comp_note: row.note, updated_at: new Date().toISOString() }).eq('id', user.id);
+    }
+    failures.delete(user.id);
+    return json(await licenseFor(user));
+  },
+
+  // Pannello admin (solo gli account in mm_settings.admin_user_ids): codici invito e Pro regalati.
+  async admin(req, b) {
+    const user = await userFromSession(req);
+    if (!user) return json({ error: 'Accesso richiesto' }, 401);
+    const admins = ((await settings()).admin_user_ids || '').split(',').map((x) => x.trim());
+    if (!admins.includes(user.id)) return json({ error: 'Non autorizzato' }, 403);
+    const now = new Date().toISOString();
+    if (b.action === 'create') {
+      const count = Math.min(20, Math.max(1, Number(b.count) || 1));
+      const days = b.days ? Math.min(3650, Math.max(1, Math.floor(Number(b.days)))) : null;
+      const note = String(b.note || '').slice(0, 80) || null;
+      const codes: string[] = [];
+      for (let i = 0; i < count; i++) {
+        const raw = [...crypto.getRandomValues(new Uint8Array(12))].map((x) => ALPH[x % ALPH.length]).join('');
+        const code = 'MM-' + raw.slice(0, 4) + '-' + raw.slice(4, 8) + '-' + raw.slice(8);
+        const { error } = await db.from('mm_invite_codes').insert({ code_hash: await sha256(normCode(code)), hint: raw.slice(8), note, days });
+        if (error) throw error;
+        codes.push(code);
+      }
+      return json({ codes });   // il codice in chiaro si vede solo adesso: nel database resta solo l'impronta
+    }
+    if (b.action === 'revoke-code') {
+      await db.from('mm_invite_codes').update({ revoked_at: now }).eq('id', String(b.id)).is('redeemed_by', null);
+    } else if (b.action === 'set-invite') {
+      const uid = String(b.userId || '');
+      const row = b.mode === 'off' ? { comp_active: false }
+        : b.mode === 'forever' ? { comp_active: true, comp_until: null }
+        : { comp_active: true, comp_until: new Date(Date.now() + Math.max(1, Number(b.days) || 30) * 864e5).toISOString() };
+      await db.from('mm_profiles').upsert({ id: uid, ...row, updated_at: now });
+    } else if (b.action !== 'list') return json({ error: 'Azione non valida' }, 400);
+    // elenco aggiornato
+    const [{ data: users }, { data: profs }, { data: devs }, { data: codes }] = await Promise.all([
+      db.auth.admin.listUsers({ perPage: 1000 }),
+      db.from('mm_profiles').select('*'),
+      db.from('mm_devices').select('user_id,kind,name,last_seen_at').is('revoked_at', null),
+      db.from('mm_invite_codes').select('id,hint,note,days,created_at,redeemed_by,redeemed_at,revoked_at').order('created_at', { ascending: false }).limit(200),
+    ]);
+    const byId = new Map((profs || []).map((p: any) => [p.id, p]));
+    const email = new Map((users?.users || []).map((u: any) => [u.id, u.email]));
+    return json({
+      users: (users?.users || []).map((u: any) => {
+        const p = byId.get(u.id) || {};
+        const d = (devs || []).filter((x: any) => x.user_id === u.id);
+        return { id: u.id, email: u.email, created: u.created_at, confirmed: !!u.email_confirmed_at, ...planFromProfile(p), note: p.comp_note || null,
+          devices: d.length, lastSeen: d.map((x: any) => x.last_seen_at).filter(Boolean).sort().pop() || null };
+      }),
+      codes: (codes || []).map((c: any) => ({ ...c, redeemedEmail: c.redeemed_by ? email.get(c.redeemed_by) || null : null })),
+    });
   },
 
   // Collegamento app ↔ account con codice da confermare sul sito.

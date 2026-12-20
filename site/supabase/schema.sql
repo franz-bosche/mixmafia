@@ -39,7 +39,7 @@ alter table public.mm_profiles     enable row level security;
 alter table public.mm_devices      enable row level security;
 alter table public.mm_device_codes enable row level security;
 
--- Richieste del pubblico via QR (api/requests.js). Anche qui solo il server legge e scrive.
+-- Richieste del pubblico via QR (Edge Function "requests"). Anche qui solo il server legge e scrive.
 create table if not exists public.mm_req_sessions (
   id           uuid primary key default gen_random_uuid(),
   code         text not null unique,             -- es. K7QXM2 (nel QR: /r/K7QXM2)

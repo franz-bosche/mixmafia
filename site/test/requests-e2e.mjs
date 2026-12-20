@@ -1,7 +1,7 @@
 // Prova end-to-end delle richieste del pubblico via QR.
-// Esegue il vero api/requests.js con un database finto in memoria (stessa interfaccia di supabase-js per le chiamate usate),
+// Esegue la vera logica della Edge Function (supabase/functions/requests/handler.ts) con un database finto in memoria (stessa interfaccia di supabase-js per le chiamate usate),
 // serve la pagina pubblica /r/CODICE e l'app (dist/index.html) in Chrome headless: telefono che chiede, DJ che riceve.
-//   node test/requests-e2e.mjs ../dj-app/dist/index.html
+//   node app/build.js && node site/test/requests-e2e.mjs app/dist/index.html
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,7 +11,7 @@ import { chromium } from '/opt/node22/lib/node_modules/playwright/index.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const site = path.resolve(here, '..');
-const appFile = path.resolve(process.argv[2] || path.join(site, '../dj-app/dist/index.html'));
+const appFile = path.resolve(process.argv[2] || path.join(site, '../app/dist/index.html'));
 const PORT = 8788, BASE = 'http://127.0.0.1:' + PORT;
 
 // ---------- database finto ----------
@@ -58,35 +58,24 @@ globalThis.__fakeDb = {
   rpc: async (fn, { rid }) => { const r = T.mm_requests.find((x) => x.id === rid); r.votes = T.mm_req_votes.filter((v) => v.request_id === rid).length; return { error: null }; },
 };
 
-// copia di api/requests.js con un core.js finto accanto (stesse funzioni HTTP, utente e piano simulati)
+// la vera logica della Edge Function (handler.ts) con dipendenze finte: utente e piano simulati
+const { makeHandler } = await import(path.join(site, 'supabase/functions/requests/handler.ts'));
+const handle = makeHandler({
+  db: globalThis.__fakeDb,
+  isPro: async () => st.plan === 'pro',
+  site: async () => BASE,
+  userFromDevice: async (req) => (req.headers.get('authorization') === 'Bearer mmd_x' ? { id: 'u1' } : null),
+});
+const FN = BASE + '/functions/v1/requests';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mmreq-'));
-fs.mkdirSync(path.join(tmp, '_lib'));
-fs.copyFileSync(path.join(site, 'api/requests.js'), path.join(tmp, 'requests.js'));
-fs.writeFileSync(path.join(tmp, '_lib/core.js'), `
-import crypto from 'node:crypto';
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
-export const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json', ...CORS } });
-export const preflight = () => new Response(null, { status: 204, headers: CORS });
-export const body = async (r) => { try { return await r.json(); } catch { return {}; } };
-export const handle = (fn) => async (r) => { try { return await fn(r); } catch (e) { console.error(e); return json({ error: 'Errore del server' }, 500); } };
-export const sha256 = (s) => crypto.createHash('sha256').update(s).digest('hex');
-export const randomToken = (n = 32) => crypto.randomBytes(n).toString('base64url');
-export const SITE = () => '${BASE}';
-export const db = () => globalThis.__fakeDb;
-export const userFromDevice = async (req) => (req.headers.get('authorization') === 'Bearer mmd_x' ? { id: 'u1' } : null);
-export const getProfile = async () => ({});
-export const planFromProfile = () => ({ plan: globalThis.__plan() });
-`);
-globalThis.__plan = () => st.plan;
-const handler = await import(path.join(tmp, 'requests.js'));
 
 let fakeIp = '1.1.1.1';
 const srv = http.createServer(async (req, res) => {
   const url = new URL(req.url, BASE);
-  if (url.pathname === '/api/requests') {
+  if (url.pathname === '/functions/v1/requests') {
     let b = ''; for await (const c of req) b += c;
     const r = new Request(BASE + req.url, { method: req.method, headers: { ...req.headers, 'x-forwarded-for': fakeIp }, body: req.method === 'POST' ? b : undefined });
-    const out = await (req.method === 'OPTIONS' ? handler.OPTIONS(r) : handler.POST(r));
+    const out = await handle(r);
     res.writeHead(out.status, Object.fromEntries(out.headers)); return res.end(await out.text());
   }
   let f = url.pathname.startsWith('/r/') ? 'r.html' : url.pathname.slice(1);
@@ -100,6 +89,13 @@ const srv = http.createServer(async (req, res) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let fails = 0;
 const ok = (name, cond, extra) => { if (!cond) fails++; console.log((cond ? 'PASS ' : 'FAIL ') + name, extra !== undefined && !cond ? JSON.stringify(extra) : ''); };
+const REAL_FN = 'https://tvqrqhqhebqvltjiulwx.supabase.co/functions/v1/requests';
+// i telefoni chiamano l'indirizzo vero della funzione: lo giriamo al server locale
+const toLocal = (ctx) => ctx.route(REAL_FN, async (rt) => {
+  const q = rt.request();
+  const r = await fetch(FN, { method: q.method(), headers: q.headers(), body: q.method() === 'POST' ? q.postData() : undefined });
+  await rt.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: await r.text() });
+});
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--allow-file-access-from-files'] });
 const errs = [];
 
@@ -107,7 +103,7 @@ const errs = [];
 const app = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
 app.on('pageerror', (e) => errs.push('app: ' + e.message));
 await app.goto('file://' + appFile); await sleep(800);
-await app.evaluate((base) => { localStorage.mm_req_api = base; localStorage.mm_device = 'mmd_x'; }, BASE);
+await app.evaluate((fn) => { localStorage.mm_req_api = fn; localStorage.mm_device = 'mmd_x'; }, FN);
 await app.reload(); await sleep(1000);
 ok('scheda Richieste presente', await app.locator('.tabs [data-tab="requests"]').count() === 1);
 
@@ -133,6 +129,7 @@ const pageUrl = s.url;
 
 // telefono 1
 const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+await toLocal(phoneCtx);
 const ph = await phoneCtx.newPage();
 ph.on('pageerror', (e) => errs.push('phone: ' + e.message));
 await ph.goto(pageUrl); await sleep(500);
@@ -145,7 +142,7 @@ ok('seconda richiesta troppo ravvicinata bloccata', /Aspetta/.test(await ph.text
 await ph.screenshot({ path: path.join(tmp, 'phone.png') });
 
 // altri telefoni (altro IP / altro client)
-const ph2 = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+const c2 = await browser.newContext({ viewport: { width: 390, height: 844 } }); await toLocal(c2); const ph2 = await c2.newPage();
 fakeIp = '2.2.2.2';
 await ph2.goto(pageUrl); await sleep(300);
 await ph2.fill('#title', 'Summer'); await ph2.fill('#artist', 'Calvin Harris'); await ph2.click('#send'); await sleep(300);
@@ -158,7 +155,7 @@ const votes = await ph2.locator('.vote').count();
 ok('il pubblico vede le richieste degli altri da votare', votes >= 3, votes);
 await ph2.locator('.vote:not([disabled])').first().click(); await sleep(400);
 fakeIp = '3.3.3.3';
-const ph3 = await (await browser.newContext()).newPage();
+const c3 = await browser.newContext(); await toLocal(c3); const ph3 = await c3.newPage();
 await ph3.goto(pageUrl); await sleep(300);
 await ph3.fill('#title', 'GASOLINA'); await ph3.fill('#artist', 'Daddy Yankee'); await ph3.click('#send'); await sleep(300);
 ok('stessa canzone già chiesta diventa un +1', /\+1/.test(await ph3.textContent('#m')), await ph3.textContent('#m'));
@@ -188,7 +185,7 @@ ok('scartata: stato salvato', desp.status === 'rejected');
 // pausa e chiusura
 await app.click('[data-rq="pause"]'); await sleep(300);
 fakeIp = '4.4.4.4';
-const ph4 = await (await browser.newContext()).newPage();
+const c4 = await browser.newContext(); await toLocal(c4); const ph4 = await c4.newPage();
 await ph4.goto(pageUrl); await sleep(400);
 ok('in pausa il pulsante Invia è disattivato', await ph4.isDisabled('#send'));
 await app.click('[data-rq="pause"]'); await sleep(300);

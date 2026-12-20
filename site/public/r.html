@@ -46,13 +46,14 @@ body{min-height:100vh}
 </div>
 <script>
 const $ = (s) => document.querySelector(s);
+const API = 'https://tvqrqhqhebqvltjiulwx.supabase.co/functions/v1/requests';   // Edge Function Supabase "requests"
 const code = (location.pathname.match(/\/r\/([A-Za-z0-9]+)/) || [])[1] || new URLSearchParams(location.search).get('c') || '';
 let client = localStorage.getItem('mm_req_client');
 if (!client) { client = Array.from(crypto.getRandomValues(new Uint8Array(16)), (x) => x.toString(16).padStart(2, '0')).join(''); localStorage.setItem('mm_req_client', client); }
 const LABEL = { new: 'In attesa', queued: 'In scaletta', played: 'Suonata!', rejected: 'Non stasera' };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function api(action, data) {
-  const r = await fetch('/api/requests', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, code, client, ...data }) });
+  const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, code, client, ...data }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'Errore ' + r.status), { status: r.status, closed: j.closed });
   return j;

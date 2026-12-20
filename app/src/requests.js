@@ -1,9 +1,9 @@
 // ======================= Richieste del pubblico via QR =======================
 // Inserito da build.js dentro app.js (insieme a MIDI), quindi vede lib, decks, Automix, compat, trackView, toast...
 // Non modifica app.js: aggiunge da solo la scheda "Richieste" dopo init().
-// Server: mixmafia-site/api/requests.js. Pagina per il pubblico: SITO/r/CODICE.
+// Server: Edge Function Supabase "requests" (site/supabase/functions/requests). Pagina per il pubblico: SITO/r/CODICE.
 const Requests = (() => {
-  const API = /*__MM_REQ_API__*/'';
+  const API = /*__MM_REQ_API__*/'';     // URL completo della funzione, es. https://xxx.supabase.co/functions/v1/requests
   const K = { sess: 'mm_req_session', title: 'mm_req_title' };
   const POLL_MS = 5000;
   const api = () => (localStorage.getItem('mm_req_api') || API || '').replace(/\/$/, '');
@@ -15,7 +15,7 @@ const Requests = (() => {
 
   // ---------- server ----------
   async function call(action, data, auth) {
-    const r = await fetch(api() + '/api/requests', {
+    const r = await fetch(api(), {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(auth ? { authorization: 'Bearer ' + auth } : {}) },
       body: JSON.stringify({ action, ...data }),

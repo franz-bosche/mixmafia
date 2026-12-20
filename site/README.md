@@ -34,8 +34,9 @@ Nell'anteprima (build normale, `node build.js`) la licenza è spenta e tutto res
 6. **Prova completa** con le carte di test Stripe e i test clock per simulare la fine dei 30 giorni.
 
 ## Richieste del pubblico via QR
-`api/requests.js` + pagina `public/r.html` (servita come `/r/CODICE`, rewrite in `vercel.json`) + tabelle `mm_req_*` in `supabase/schema.sql`. Il DJ apre una serata dall'app (serve il token dispositivo di un account Pro), riceve un codice di 6 caratteri e una chiave segreta che resta nell'app. Il pubblico non ha account: un id casuale nel telefono + IP fanno da limite (max 3 richieste in attesa, una ogni 20 s). Stessa canzone chiesta due volte = +1. Serata valida al massimo 12 ore.
-Test: `node test/requests-e2e.mjs ../dj-app/dist/index.html` (API vera con database finto in memoria, telefono e app in Chrome headless).
+Edge Function Supabase `requests` (`supabase/functions/requests/`: `index.ts` collega database e piano, `handler.ts` è la logica) + pagina `public/r.html` (servita come `/r/CODICE`, rewrite in `vercel.json`) + tabelle `mm_req_*` in `supabase/schema.sql`. Va pubblicata con `verify_jwt = false` (il controllo lo fa il codice). L'app la chiama all'indirizzo della funzione `api` con `/requests` al posto di `/api` (lo fa `app/build.js`).
+Il DJ apre una serata dall'app (serve il token dispositivo di un account Pro), riceve un codice di 6 caratteri e una chiave segreta che resta nell'app. Il pubblico non ha account: un id casuale nel telefono + IP fanno da limite (max 3 richieste in attesa, una ogni 20 s). Stessa canzone chiesta due volte = +1. Serata valida al massimo 12 ore.
+Test: `node app/build.js && node site/test/requests-e2e.mjs app/dist/index.html` (logica vera della funzione con database finto in memoria, telefono e app in Chrome headless).
 
 ## Test
 `node test/fake-and-e2e.mjs <chiave-privata.pem> <dist/index.html>` avvia un server finto con firme vere e controlla nell'app: Free all'avvio, codice di collegamento, Pro in prova, Free a fine prova, Pro da abbonato, licenza manomessa rifiutata, offline con licenza valida, dispositivo scollegato. Le chiamate vere a Stripe e Supabase vanno provate con le chiavi di test.

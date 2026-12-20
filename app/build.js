@@ -6,7 +6,7 @@ const API=arg('api'),SITE=arg('site')||API;
 const PUBKEY=API?fs.readFileSync(path.join(__dirname,'license-public.json'),'utf8'):'null';
 const LICENSE=r('license.js').replace("/*__MM_API__*/''",()=>JSON.stringify(API)).replace("/*__MM_SITE__*/''",()=>JSON.stringify(SITE)).replace('/*__MM_PUBKEY__*/null',()=>PUBKEY.trim());
 // Richieste del pubblico via QR (src/requests.js + libreria QR in src/vendor): stesso server delle licenze
-const REQUESTS=r('vendor/qrcode.js')+'\n'+r('requests.js').replace("/*__MM_REQ_API__*/''",()=>JSON.stringify(API));
+const REQUESTS=r('vendor/qrcode.js')+'\n'+r('requests.js').replace("/*__MM_REQ_API__*/''",()=>JSON.stringify(API?API.replace(/\/api\/?$/,'/requests'):''));
 const I={
  play:'<svg viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/></svg>',
  prev:'<svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',

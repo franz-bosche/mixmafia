@@ -1,0 +1,10 @@
+const puppeteer=require('puppeteer-core');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',userDataDir:'/tmp/mmi2'+Date.now(),args:['--no-sandbox']});
+const p=await b.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('file://'+path.resolve('dist/index.html'));
+await (await p.$('#fileInput')).uploadFile(...[0,1].map(i=>path.resolve(`test/t${i}.wav`)));
+await p.waitForFunction(()=>__dj.lib.tracks.length===2,{timeout:60000});await sleep(500);
+await (await p.$('#rbInput')).uploadFile('/tmp/imp/Reggaeton.vdjfolder','/tmp/imp/database.xml','/tmp/imp/Party.m3u','/tmp/imp/Trap%%Club.crate');
+await sleep(1500);
+console.log(await p.evaluate(()=>JSON.stringify({pl:__dj.Playlists.list.map(p=>[p.name,p.src,p.keys.length,p.keys.filter(k=>k.startsWith('rb-missing')).length]),t0:[__dj.lib.tracks[0].title,__dj.lib.tracks[0].artist,__dj.lib.tracks[0].hot],toast:document.querySelector('.toast')&&document.querySelector('.toast').textContent})));
+console.log('ERRS',errs);await b.close();})();

@@ -1,0 +1,15 @@
+const puppeteer=require('puppeteer-core');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',userDataDir:'/tmp/mmst'+Date.now(),args:['--no-sandbox'],defaultViewport:{width:1440,height:900}});
+const p=await b.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('file://'+path.resolve('dist/index.html'));await sleep(800);
+await p.click('#settingsBtn');await sleep(600);await p.screenshot({path:'test/st_look.png'});
+await p.click('[data-pal="mafia"]');await sleep(200);await p.click('.st-seg[data-k="bg"] [data-v="club"]');await sleep(200);await p.click('.st-seg[data-k="deckBg"] [data-v="tint"]');await sleep(300);
+await p.click('[data-sec="logo"]');await sleep(500);await p.screenshot({path:'test/st_logo.png'});
+await p.click('[data-logo="devil"]');await sleep(200);await p.click('[data-word="street"]');await sleep(200);
+await p.click('[data-sec="fx"]');await sleep(400);await p.screenshot({path:'test/st_fx.png'});
+await p.click('[data-fxall="blend"]');await sleep(200);
+await p.click('[data-sec="account"]');await sleep(300);await p.type('#stCode','abc123');await p.click('#stCodeGo');await sleep(300);await p.screenshot({path:'test/st_acc.png'});
+console.log(await p.evaluate(()=>JSON.stringify({s:__dj.Settings.s,hiddenFx:[...document.querySelectorAll('#fxGrid [data-fx]')].filter(x=>x.hidden).length,msg:document.querySelector('#stCodeMsg').textContent,picks:[...new Set(Array.from({length:50},()=>__dj.Automix.chooseStyle('random',0.03,false,false)))]})));
+await p.keyboard.press('Escape');await sleep(300);await p.screenshot({path:'test/st_main.png'});
+await p.reload();await sleep(800);console.log('persist',await p.evaluate(()=>__dj.Settings.s.logo+' '+document.body.className+' '+document.querySelector('.brandname').className));
+console.log('ERRS',errs);await b.close();})();

@@ -612,6 +612,92 @@ const Rekordbox = {
     return { playlists: nPl, matched, total: tot, cues };
   }
 };
+
+// ---------- import da altri software: VirtualDJ, Serato, m3u (rekordbox sopra) ----------
+const DJImport = {
+  base(p) { let n = String(p || '').split(/[\\/]/).pop(); try { n = decodeURIComponent(n); } catch (e) { } return n.toLowerCase(); },
+  byName() { const m = new Map(); for (const t of lib.tracks) m.set(t.name.toLowerCase(), t); return m; },
+  // salva una playlist: brani trovati come chiavi, quelli assenti in attesa (si agganciano quando li aggiungi)
+  pl(name, names, src) {
+    const by = this.byName(), keys = names.map(n => { const t = by.get(n); return t ? t.key : 'rb-missing|' + n; });
+    const old = Playlists.list.find(p => p.src === src && p.name === name);
+    if (old) old.keys = keys; else Playlists.create(name, keys, src);
+    return keys.filter(k => !k.startsWith('rb-missing|')).length;
+  },
+  cue(t, secs) {
+    const hot = (t.hot || [null, null, null, null]).slice(); let n = 0;
+    secs.forEach((x, i) => { if (i < 4 && x != null && hot[i] == null) { hot[i] = x; n++; } });
+    if (!n) return 0;
+    t.hot = hot; saveTrackMeta(t); for (const d of [decks.A, decks.B]) if (d.track === t) { d.hot = hot.slice(); updateDeckUI(d); }
+    return n;
+  },
+  async importFiles(files) {
+    const out = [];
+    for (const f of files) {
+      const ext = (f.name.split('.').pop() || '').toLowerCase();
+      try {
+        if (ext === 'crate') out.push(this.serato(f.name, new Uint8Array(await f.arrayBuffer())));
+        else {
+          const txt = await f.text();
+          if (/<DJ_PLAYLISTS/i.test(txt)) { await Rekordbox.importFile(f); continue; }
+          if (/<VirtualDJ_Database/i.test(txt)) out.push(this.vdjDatabase(txt));
+          else if (/<VirtualFolder/i.test(txt) || ext === 'vdjfolder') out.push(this.vdjFolder(f.name, txt));
+          else if (ext === 'm3u' || ext === 'm3u8' || /^#EXTM3U/.test(txt)) out.push(this.m3u(f.name, txt));
+          else out.push({ msg: `${f.name}: formato non riconosciuto` });
+        }
+      } catch (e) { out.push({ msg: `${f.name}: non riesco a leggerlo` }); }
+    }
+    Playlists.save(); Playlists.renderSide(); updateLibHeader(); renderLibrary();
+    if (out.length) toast(out.map(o => o.msg).join(' · '), 7000);
+    return out;
+  },
+  vdjFolder(fname, txt) {
+    const doc = new DOMParser().parseFromString(txt, 'application/xml');
+    const names = [...doc.querySelectorAll('song')].map(s => this.base(s.getAttribute('path')));
+    const name = fname.replace(/\.vdjfolder$/i, '');
+    const found = this.pl(name, names, 'virtualdj');
+    return { msg: `VirtualDJ "${name}": ${found}/${names.length} brani` };
+  },
+  vdjDatabase(txt) {
+    const doc = new DOMParser().parseFromString(txt, 'application/xml'), by = this.byName();
+    let matched = 0, cues = 0, tot = 0;
+    for (const s of doc.querySelectorAll('Song')) {
+      tot++;
+      const t = by.get(this.base(s.getAttribute('FilePath'))); if (!t) continue;
+      matched++;
+      const tg = s.querySelector('Tags');
+      if (tg) { const ti = tg.getAttribute('Title'), ar = tg.getAttribute('Author'); if (ti && t.title === parseName(t.name).title) t.title = ti; if (ar && !t.artist) t.artist = ar; }
+      const sec = [];
+      for (const p of s.querySelectorAll('Poi')) { if ((p.getAttribute('Type') || 'cue') !== 'cue' && p.getAttribute('Type') !== null) continue; const n = parseInt(p.getAttribute('Num') || '0', 10); const pos = parseFloat(p.getAttribute('Pos')); if (n >= 1 && n <= 4 && isFinite(pos)) sec[n - 1] = pos; }
+      cues += this.cue(t, sec); renderRow(t);
+    }
+    return { msg: `VirtualDJ: ${matched}/${tot} brani in libreria, ${cues} hot cue` };
+  },
+  m3u(fname, txt) {
+    const names = txt.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => this.base(l));
+    const name = fname.replace(/\.m3u8?$/i, '');
+    const found = this.pl(name, names, 'm3u');
+    return { msg: `"${name}": ${found}/${names.length} brani` };
+  },
+  // crate di Serato: blocchi [tag 4 byte][lunghezza 4 byte]; i percorsi stanno in otrk > ptrk, in UTF-16 big endian
+  serato(fname, b) {
+    const names = [], dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const tag = (i) => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+    const u16 = (i, n) => { let s = ''; for (let k = 0; k + 1 < n; k += 2) s += String.fromCharCode(dv.getUint16(i + k)); return s; };
+    const walk = (i, end) => {
+      while (i + 8 <= end) {
+        const t = tag(i), n = dv.getUint32(i + 4), body = i + 8;
+        if (t === 'otrk') walk(body, Math.min(end, body + n));
+        else if (t === 'ptrk') names.push(this.base(u16(body, n)));
+        i = body + n;
+      }
+    };
+    walk(0, b.length);
+    const name = fname.replace(/\.crate$/i, '').replace(/%%/g, ' / ');
+    const found = this.pl(name, names, 'serato');
+    return { msg: `Serato "${name}": ${found}/${names.length} brani` };
+  }
+};
 function saveTrackMeta(t) { DB.put('meta', t.key, { bpmMult: t.bpmMult || 1, hot: t.hot || null }); }
 
 const Analyzer = {
@@ -979,8 +1065,9 @@ const Automix = {
       return diff <= 0.2 ? 'looproll' : 'brake';
     }
     // Set memory: 7 volte su 10 usa uno degli switch che fai tu a mano con BPM simili
-    const mine = SetMemory.pick(diff, this.lastStyle); if (mine && Math.random() < 0.7) return mine;
-    const pool = (diff <= 0.08 ? RANDOM_POOLS.near : diff <= 0.2 ? RANDOM_POOLS.mid : RANDOM_POOLS.far).filter(x => x !== this.lastStyle && (x !== 'vocalswap' || Stems.ok));
+    const mine = SetMemory.pick(diff, this.lastStyle); if (mine && Settings.fxEnabled(mine) && Math.random() < 0.7) return mine;
+    const pool = (diff <= 0.08 ? RANDOM_POOLS.near : diff <= 0.2 ? RANDOM_POOLS.mid : RANDOM_POOLS.far).filter(x => x !== this.lastStyle && (x !== 'vocalswap' || Stems.ok) && Settings.fxEnabled(x));
+    if (!pool.length) { const any = FX.filter(f => Settings.fxEnabled(f.id) && (f.id !== 'vocalswap' || Stems.ok)).map(f => f.id); if (any.length) return any[Math.floor(Math.random() * any.length)]; }
     return pool[Math.floor(Math.random() * pool.length)];
   },
   makePlan(O, I, mode, styleSel) {
@@ -1618,6 +1705,181 @@ const MixHud = {
     el.bar.style.transform = `scaleX(${k.toFixed(3)})`;
   }
 };
+// ======================= Impostazioni e personalizzazione =======================
+// Inserito dentro app.js (segnaposto /*__SETTINGS__*/): vede $, $$, FX, RANDOM_POOLS, WAVE_PAL, decks, Coach, SetMemory, DB, toast.
+const LOGO_DEFS = (() => {
+  const G = (id, a, b, c) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="55" y1="5" x2="95" y2="45"><stop offset="0" stop-color="${a}"/><stop offset=".5" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient>`;
+  const MM = (y0 = 8, y1 = 42, w = 7) => `<path d="M8 ${y1}V${y0}L24 ${(y0 + y1) / 2 - 1}L40 ${y0}V${y1}M110 ${y1}V${y0}L126 ${(y0 + y1) / 2 - 1}L142 ${y0}V${y1}" fill="none" stroke="#fff" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const svg = (body, defs = '') => `<svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 50"><defs>${defs}</defs>${body}</svg>`;
+  const ast = (cx, cy, r, sw, g) => { let s = ''; for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3 + Math.PI / 2, dx = Math.cos(a) * r, dy = Math.sin(a) * r; s += `<line x1="${(cx - dx).toFixed(1)}" y1="${(cy - dy).toFixed(1)}" x2="${(cx + dx).toFixed(1)}" y2="${(cy + dy).toFixed(1)}"/>`; } return `<g stroke="url(#${g})" stroke-width="${sw}" stroke-linecap="round">${s}</g>`; };
+  // pistola stilizzata spezzata a metà (la crepa è una linea del colore dello sfondo)
+  // pistola spezzata in due: la canna si stacca e cade, con il bordo frastagliato
+  const gunShape = `<path d="M0 3h34v7H0z"/><path d="M33 1h4v6h-4z"/><path d="M23 10h10l3 15H26z"/><path d="M15 10q0 7 7 6l1-6" fill="none" stroke="url(#gGun)" stroke-width="2"/>`;
+  const gun = () => `<clipPath id="gcL"><path d="M-5 -5H14L11 2 15 6 11 10 14 14V20H-5z"/></clipPath><clipPath id="gcR"><path d="M14 -5H50V40H14V14L11 10 15 6 11 2z"/></clipPath>
+    <g transform="translate(54 13) scale(1.3)" fill="url(#gGun)">
+      <g clip-path="url(#gcR)" transform="translate(2.5 0)">${gunShape}</g>
+      <g clip-path="url(#gcL)" transform="translate(-1 3) rotate(-14 13 6)">${gunShape}</g>
+    </g>`;
+  return [
+    { id: 'classic', name: 'Asterisco', street: false, svg: svg(MM(8, 42) + ast(75, 25, 15, 8, 'gC'), G('gC', '#3fa2ff', '#a78bfa', '#ff7a3d')) },
+    { id: 'mono', name: 'Minimal', street: false, svg: svg(MM(10, 40, 6) + ast(75, 25, 11, 6, 'gW'), G('gW', '#fff', '#fff', '#fff')) },
+    { id: 'devil', name: 'Diavoletto', street: true, svg: svg(MM(10, 44) +
+      `<path d="M62 31L44 25M88 31L106 25" stroke="url(#gD)" stroke-width="3.2" stroke-linecap="round"/>
+       <path d="M63 17Q57 3 64 1Q64 11 69 15zM87 17Q93 3 86 1Q86 11 81 15z" fill="url(#gD)"/>
+       <circle cx="75" cy="27" r="13" fill="url(#gD)"/>
+       <path d="M67 24l6 2.6-6 1.2zM83 24l-6 2.6 6 1.2z" fill="#ffe15a"/>
+       <path d="M68.5 32.5q6.5 5 13-1" fill="none" stroke="#2a0008" stroke-width="2" stroke-linecap="round"/>
+       <path d="M74 40q3 8 10 6l1.5-3.5 2 4.5-5 .5" fill="none" stroke="url(#gD)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`,
+      G('gD', '#ff6a3d', '#ff2d4d', '#a0002a')) },
+    { id: 'guns', name: 'Armi spezzate', street: true, svg: svg(MM(8, 42) + gun(), G('gGun', '#f6f7fb', '#b9bfcc', '#ffd66b')) },
+    { id: 'fedora', name: 'Il Boss', street: true, svg: svg(MM(16, 46) +
+      `<path d="M42 21q33-11 66 0q-33 8-66 0z" fill="#16181f" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+       <path d="M55 19q2-17 20-15 18-2 20 15q-20 4-40 0z" fill="#16181f" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
+       <path d="M55.6 15.5q19.4 4 38.8 0l.4 3.6q-20 4-39.6 0z" fill="url(#gF)"/>
+       <path d="M75 4.5q-3 5 0 9" stroke="#fff" stroke-width="1.6" fill="none" opacity=".55"/>` + ast(75, 36, 7, 4.5, 'gF'),
+      G('gF', '#3fa2ff', '#a78bfa', '#ff7a3d')) },
+    { id: 'crown', name: 'Corona', street: true, svg: svg(MM(14, 46) +
+      `<path d="M58 22l-3-16 10 8 10-12 10 12 10-8-3 16z" fill="url(#gK)" stroke="#2b1b00" stroke-width="1.2" stroke-linejoin="round"/>
+       <circle cx="55" cy="6" r="2.4" fill="#ffe7a0"/><circle cx="75" cy="2.4" r="2.4" fill="#ffe7a0"/><circle cx="95" cy="6" r="2.4" fill="#ffe7a0"/>` + ast(75, 35, 8, 5, 'gK'),
+      G('gK', '#fff1b8', '#ffc93c', '#d48806')) },
+  ];
+})();
+const WORDMARKS = [
+  { id: 'classic', name: 'Classica', text: 'MixMafia' },
+  { id: 'street', name: 'Street', text: 'MixMafia' },
+  { id: 'stencil', name: 'Stencil', text: 'MixMafia' },
+  { id: 'gothic', name: 'Gotica', text: 'MixMafia' },
+  { id: 'graffiti', name: 'Graffiti', text: 'MixMafia' },
+  { id: 'neon', name: 'Neon', text: 'MixMafia' },
+  { id: 'safe', name: 'MiMaf*a', text: 'MiMaf*a' },
+];
+const DECK_PALETTES = [
+  { id: 'classic', name: 'Blu · Arancio', a: '#4f9dff', b: '#ff8a4c' },
+  { id: 'ice', name: 'Ghiaccio · Rosa', a: '#38d6ff', b: '#ff4fa3' },
+  { id: 'toxic', name: 'Lime · Viola', a: '#9cf04a', b: '#a970ff' },
+  { id: 'mafia', name: 'Oro · Rosso', a: '#ffc93c', b: '#ff3b4e' },
+  { id: 'mono', name: 'Bianco · Grigio', a: '#f2f3f5', b: '#8a90a0' },
+];
+const BG_THEMES = [
+  { id: 'night', name: 'Notte' }, { id: 'graphite', name: 'Grafite' }, { id: 'aurora', name: 'Aurora' },
+  { id: 'club', name: 'Club' }, { id: 'black', name: 'Nero puro' }, { id: 'image', name: 'Immagine' },
+];
+
+const Settings = {
+  K: 'mmSettings',
+  def: { logo: 'classic', word: 'classic', pal: 'classic', a: '', b: '', bg: 'night', deckBg: 'glass', wave: 'deck', layout: 'standard', density: 'comfort', motion: 'full', fxOff: [] },
+  s: null, bgUrl: null,
+  load() {
+    try { this.s = Object.assign({}, this.def, JSON.parse(localStorage.getItem(this.K) || '{}')); } catch (e) { this.s = Object.assign({}, this.def); }
+    this.apply();
+    if (this.s.bg === 'image') DB.get('meta', '__bgimg').then(b => { if (b) { this.bgUrl = URL.createObjectURL(b); this.apply(); } });
+  },
+  save() { localStorage.setItem(this.K, JSON.stringify(this.s)); this.apply(); },
+  set(k, v) { this.s[k] = v; this.save(); this.render(); },
+  colors() { const p = DECK_PALETTES.find(x => x.id === this.s.pal) || DECK_PALETTES[0]; return { a: this.s.a || p.a, b: this.s.b || p.b }; },
+  apply() {
+    const s = this.s, root = document.documentElement, body = document.body, c = this.colors();
+    root.style.setProperty('--a', c.a); root.style.setProperty('--b', c.b);
+    // waveform: tre tonalità dal colore del deck (scuro, pieno, chiaro), oppure bande di frequenza o bianco
+    const mix = (hex, to, k) => { const n = parseInt(hex.slice(1), 16), t = parseInt(to.slice(1), 16); const ch = (sh) => Math.round(((n >> sh) & 255) * (1 - k) + ((t >> sh) & 255) * k); return '#' + [16, 8, 0].map(sh => ch(sh).toString(16).padStart(2, '0')).join(''); };
+    for (const [id, col] of [['A', c.a], ['B', c.b]]) {
+      WAVE_PAL[id] = s.wave === 'mono' ? ['#5c6170', '#c9ccd4', '#ffffff'] : s.wave === 'rgb' ? ['#ff3b5c', '#3ddc97', '#5ab0ff'] : [mix(col, '#000000', 0.35), mix(col, '#ffffff', 0.12), mix(col, '#ffffff', 0.88)];
+    }
+    for (const cls of [...body.classList]) if (/^(bg|deckbg|layout|density|motion)-/.test(cls)) body.classList.remove(cls);
+    body.classList.add('bg-' + s.bg, 'deckbg-' + s.deckBg, 'layout-' + s.layout, 'density-' + s.density, 'motion-' + s.motion);
+    body.style.setProperty('--bgimg', s.bg === 'image' && this.bgUrl ? `url("${this.bgUrl}")` : 'none');
+    // loghi
+    const lg = LOGO_DEFS.find(x => x.id === s.logo) || LOGO_DEFS[0], wm = WORDMARKS.find(x => x.id === s.word) || WORDMARKS[0];
+    const logoEl = $('header .logo'); if (logoEl && logoEl._id !== lg.id) { logoEl._id = lg.id; logoEl.innerHTML = lg.svg; logoEl.classList.toggle('street', lg.street); }
+    const bn = $('.brandname'); if (bn) { bn.textContent = wm.text; bn.className = 'brandname wm-' + wm.id; }
+    // banco effetti: quelli spenti spariscono dalla scheda Effetti e dagli switch casuali
+    const off = new Set(s.fxOff);
+    $$('#fxGrid [data-fx]').forEach(b => b.hidden = off.has(b.dataset.fx));
+    $$('#amSwitch option').forEach(o => { if (FX.some(f => f.id === o.value)) o.hidden = off.has(o.value); });
+    if (window.decks && decks.A) for (const d of [decks.A, decks.B]) { d.renderOverview && d.renderOverview(); const cv = $('#wave' + d.id); if (cv) cv._k = null; }
+  },
+  fxEnabled(id) { return !this.s || !this.s.fxOff.includes(id); },
+  open(sec) { $('#settings').hidden = false; this.sec = sec || this.sec || 'look'; this.render(); },
+  close() { $('#settings').hidden = true; },
+  seg(key, opts) { return `<div class="seg st-seg" data-k="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(this.s[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`; },
+  row(label, ctl, hint) { return `<div class="st-row"><div class="st-l"><b>${label}</b>${hint ? `<span>${hint}</span>` : ''}</div><div class="st-c">${ctl}</div></div>`; },
+  render() {
+    const box = $('#settings .st-body'); if (!box || $('#settings').hidden) return;
+    $$('#settings .st-nav button').forEach(b => b.classList.toggle('on', b.dataset.sec === this.sec));
+    const s = this.s, c = this.colors(); let h = '';
+    if (this.sec === 'look') {
+      h += `<h3>Aspetto</h3>`;
+      h += this.row('Colori dei deck', `<div class="st-pals">${DECK_PALETTES.map(p => `<button class="st-pal ${s.pal === p.id && !s.a && !s.b ? 'on' : ''}" data-pal="${p.id}" title="${p.name}"><i style="background:${p.a}"></i><i style="background:${p.b}"></i></button>`).join('')}
+        <label class="st-color" title="Colore deck A"><input type="color" data-col="a" value="${c.a}"><span>A</span></label><label class="st-color" title="Colore deck B"><input type="color" data-col="b" value="${c.b}"><span>B</span></label></div>`, 'Bordo, waveform e comandi di ogni deck');
+      h += this.row('Sfondo', this.seg('bg', BG_THEMES.map(t => [t.id, t.name])) + (s.bg === 'image' ? `<button class="st-img" id="stBgPick">Scegli immagine</button>` : ''));
+      h += this.row('Sfondo dei deck', this.seg('deckBg', [['glass', 'Vetro'], ['tint', 'Colorato'], ['solid', 'Pieno'], ['clear', 'Trasparente']]));
+      h += this.row('Waveform', this.seg('wave', [['deck', 'Colore deck'], ['rgb', 'Frequenze'], ['mono', 'Bianca']]), 'Frequenze: rosso bassi, verde medi, blu alti');
+      h += this.row('Layout', this.seg('layout', [['standard', 'Standard'], ['compact', 'Compatto'], ['nowaves', 'Senza waveform grandi']]));
+      h += this.row('Densità', this.seg('density', [['comfort', 'Comoda'], ['compact', 'Fitta']]));
+      h += this.row('Animazioni', this.seg('motion', [['full', 'Complete'], ['reduced', 'Ridotte']]), 'Ridotte: meglio al buio e su PC lenti');
+      h += this.row('Consigli', `<label class="toggle"><input type="checkbox" id="stCoach" ${Coach.on ? 'checked' : ''}><span class="sw"></span></label>`, 'Bordo leggero attorno al comando che ci starebbe adesso');
+    } else if (this.sec === 'logo') {
+      h += `<h3>Logo</h3><div class="st-sub">Simbolo a sinistra</div><div class="st-logos">${LOGO_DEFS.map(l => `<button class="st-logo ${s.logo === l.id ? 'on' : ''}" data-logo="${l.id}">${l.svg}<span>${l.name}</span></button>`).join('')}</div>`;
+      h += `<div class="st-sub">Scritta al centro</div><div class="st-words">${WORDMARKS.map(w => `<button class="st-word ${s.word === w.id ? 'on' : ''}" data-word="${w.id}"><span class="brandname-demo wm-${w.id}">${w.text}</span><small>${w.name}</small></button>`).join('')}</div>`;
+    } else if (this.sec === 'fx') {
+      h += `<h3>Banco effetti</h3><div class="st-hint">Scegli quali switch vedere nella scheda Effetti e quali può usare l'Automix quando è su Casuale.</div><div class="st-fx">${FX.map(f => `<label class="st-fxi"><input type="checkbox" data-fxon="${f.id}" ${s.fxOff.includes(f.id) ? '' : 'checked'}><span class="sw"></span><b>${f.name}</b><small>${f.kind === 'blend' ? 'Blend' : 'FX'} · ${f.desc}</small></label>`).join('')}</div>
+        <div class="st-actions"><button data-fxall="1">Tutti</button><button data-fxall="blend">Solo blend</button><button data-fxall="fx">Solo effetti</button></div>`;
+    } else if (this.sec === 'account') {
+      const st = window.MixMafiaLicense ? MixMafiaLicense.state : { tier: PLAN.tier };
+      h += `<h3>Account</h3>`;
+      h += this.row('Piano', `<span class="st-plan ${st.tier === 'free' ? '' : 'pro'}">${st.tier === 'free' ? 'Free' : 'Pro'}${st.license && st.license.until ? ' · fino al ' + new Date(st.license.until * 1000).toLocaleDateString('it-IT') : ''}</span>`);
+      h += this.row('Codice', `<div class="st-code"><input id="stCode" placeholder="Inserisci codice" autocomplete="off" spellcheck="false" maxlength="40"><button class="primary" id="stCodeGo">Attiva</button></div><div class="st-msg" id="stCodeMsg"></div>`, 'Hai ricevuto un codice? Attiva qui il Pro');
+      h += this.row('Il tuo stile', `<label class="toggle"><input type="checkbox" id="stLearn" ${SetMemory.on ? 'checked' : ''}><span class="sw"></span>${SetMemory.data.n ? SetMemory.data.n + ' mix imparati' : 'ancora nessun mix'}</label>`, 'L\'Automix impara dai tuoi mix a mano');
+    }
+    box.innerHTML = h;
+  },
+  async redeem() {
+    const inp = $('#stCode'), msg = $('#stCodeMsg'), code = (inp.value || '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!code) { inp.focus(); return; }
+    if (!window.MixMafiaLicense || !MixMafiaLicense.redeem) { msg.textContent = 'I codici funzionano nell\'app con account (sito o app per Windows), non in questa anteprima.'; msg.className = 'st-msg warn'; return; }
+    msg.textContent = 'Verifico…'; msg.className = 'st-msg';
+    try {
+      const r = await MixMafiaLicense.redeem(code);
+      msg.textContent = r && r.message ? r.message : r && r.ok ? 'Codice attivato.' : 'Codice non valido.';
+      msg.className = 'st-msg ' + (r && r.ok ? 'ok' : 'warn');
+      if (r && r.ok) { inp.value = ''; setTimeout(() => this.render(), 900); }
+      else if (r && r.needLink && MixMafiaLicense.link) { msg.innerHTML = 'Prima collega MixMafia al tuo account, poi inserisci di nuovo il codice. <button id="stLink">Collega account</button>'; msg.className = 'st-msg warn'; $('#stLink').onclick = () => MixMafiaLicense.link(); }
+    } catch (e) { msg.textContent = 'Server non raggiungibile, riprova.'; msg.className = 'st-msg warn'; }
+  },
+  init() {
+    this.load();
+    const ov = $('#settings');
+    $('#settingsBtn').onclick = () => this.open();
+    ov.addEventListener('click', (e) => {
+      if (e.target === ov || e.target.closest('.st-close')) return this.close();
+      const t = e.target;
+      const nav = t.closest('.st-nav button'); if (nav) { this.sec = nav.dataset.sec; return this.render(); }
+      const sg = t.closest('.st-seg button'); if (sg) { const k = sg.parentNode.dataset.k; if (k === 'bg' && sg.dataset.v === 'image' && !this.bgUrl) { this.s.bg = 'image'; this.render(); return $('#stBgInput').click(); } return this.set(k, sg.dataset.v); }
+      const pal = t.closest('[data-pal]'); if (pal) { this.s.a = ''; this.s.b = ''; return this.set('pal', pal.dataset.pal); }
+      const lg = t.closest('[data-logo]'); if (lg) return this.set('logo', lg.dataset.logo);
+      const wd = t.closest('[data-word]'); if (wd) return this.set('word', wd.dataset.word);
+      const fa = t.closest('[data-fxall]'); if (fa) { const v = fa.dataset.fxall; this.s.fxOff = v === '1' ? [] : FX.filter(f => f.kind !== v).map(f => f.id); return this.set('fxOff', this.s.fxOff); }
+      if (t.id === 'stBgPick') return $('#stBgInput').click();
+      if (t.id === 'stCodeGo') return this.redeem();
+    });
+    ov.addEventListener('change', (e) => {
+      const t = e.target;
+      if (t.dataset.fxon) { const off = new Set(this.s.fxOff); t.checked ? off.delete(t.dataset.fxon) : off.add(t.dataset.fxon); if (off.size >= FX.length) { t.checked = true; toast('Lascia acceso almeno un effetto'); return; } return this.set('fxOff', [...off]); }
+      if (t.id === 'stCoach') { if (Coach.on !== t.checked) Coach.toggle(); }
+      if (t.id === 'stLearn') { SetMemory.on = t.checked; localStorage.setItem('mmLearn', t.checked ? '1' : '0'); const a = $('#amLearn'); if (a) a.checked = t.checked; }
+    });
+    ov.addEventListener('input', (e) => { const t = e.target; if (t.dataset.col) { this.s[t.dataset.col] = t.value; this.save(); } });
+    ov.addEventListener('keydown', (e) => { if (e.target.id === 'stCode' && e.key === 'Enter') this.redeem(); e.stopPropagation(); if (e.key === 'Escape') this.close(); });
+    $('#stBgInput').onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      if (f.size > 12e6) { toast('Immagine troppo grande (max 12 MB)'); return; }
+      await DB.put('meta', '__bgimg', f); if (this.bgUrl) URL.revokeObjectURL(this.bgUrl); this.bgUrl = URL.createObjectURL(f);
+      this.set('bg', 'image'); e.target.value = '';
+    };
+    document.addEventListener('mm:plan', () => this.render());
+  }
+};
+
 // ---------- Consigli: un bordo leggero che scorre attorno al comando che "ci starebbe" adesso ----------
 const Coach = {
   on: localStorage.getItem('mmCoach') !== '0', el: null, why: '', t: 0,
@@ -1699,7 +1961,7 @@ function drawZoom(d, cv) {
   if (cv.width !== cw) cv.width = cw; if (cv.height !== ch) cv.height = ch;
   const W = cw, H = ch, g = cv._g || (cv._g = cv.getContext('2d'));
   g.clearRect(0, 0, W, H);
-  const col = d.id === 'A' ? '#5aa2ff' : '#ff9a5c';
+  const col = WAVE_PAL[d.id][1];
   if (!d.buffer) { g.fillStyle = '#3a4152'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Deck ' + d.id + ': vuoto', 12, H / 2 + 4); return; }
   const p = d.pos, span = zoomSec * d.rate, t0 = p - span / 2, pxPerSec = W / span;
   if (d.a && d.a.wave) {
@@ -1893,7 +2155,7 @@ function init() {
   $('#plNewName').onkeydown = (e) => { if (e.key === 'Enter') { const p = Playlists.create(e.target.value); e.target.hidden = true; setLibView('pl:' + p.id); toast('Playlist creata: trascinaci i brani o usa +P'); } if (e.key === 'Escape') e.target.hidden = true; e.stopPropagation(); };
   $('#plNewName').onblur = (e) => { e.target.hidden = true; };
   $('#rbImport').onclick = () => $('#rbInput').click();
-  $('#rbInput').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) await Rekordbox.importFile(f); };
+  $('#rbInput').onchange = async (e) => { const fs = [...e.target.files]; e.target.value = ''; if (fs.length) await DJImport.importFiles(fs); };
   $('#plBar').addEventListener('click', (e) => {
     const a = e.target.dataset.pla; if (!a) return; const p = Playlists.byId(lib.view.slice(3)); if (!p) return;
     if (a === 'order') Playlists.play(p, true); else if (a === 'compat') Playlists.play(p, false);
@@ -1925,6 +2187,7 @@ function init() {
   SetMemory.load(); $('#amLearn').checked = SetMemory.on; $('#amLearn').onchange = (e) => { SetMemory.on = e.target.checked; localStorage.setItem('mmLearn', SetMemory.on ? '1' : '0'); };
   $('#amLearnInfo').onclick = (e) => { e.preventDefault(); if (!SetMemory.data.n) return; const n = Date.now(); if (n - (SetMemory._rc || 0) < 3000) { SetMemory._rc = 0; SetMemory.reset(); } else { SetMemory._rc = n; toast('Clicca di nuovo per dimenticare lo stile imparato'); } };
   for (const b of $$('.livemash')) b.onclick = () => LiveMash.toggle();
+  Settings.init();
   $('#coachBtn').classList.toggle('on', Coach.on); $('#coachBtn').onclick = () => Coach.toggle();
   $('#helpClose').onclick = () => $('#help').hidden = true;
   document.addEventListener('keydown', (e) => {
@@ -1973,7 +2236,7 @@ function init() {
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
-  window.__dj = { LiveMash, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
+  window.__dj = { DJImport, Settings, LiveMash, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
 }
 let focusDeck = null;
 function setFocusDeck(d) { focusDeck = d; for (const x of [decks.A, decks.B]) x.el.classList.toggle('focus', x === d); }

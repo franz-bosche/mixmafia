@@ -11,3 +11,4 @@ app/electron/index.html
 # screenshot e script di debug dei test
 app/test/*.png
 app/test/sil_dbg.js
+app/test/stab_i.js

@@ -286,6 +286,7 @@ class Deck {
     const token = ++this.loadToken;
     this.stop();
     this.el.querySelector('.title').textContent = 'Caricamento…';
+    if (!t.a) Analyzer.bump(t);
     try {
       const buf = await decodeTrack(t);
       if (token !== this.loadToken) return false;
@@ -487,7 +488,7 @@ async function addFiles(files, opt = {}) {
     const meta = await DB.get('meta', t.key);
     if (meta) { t.bpmMult = meta.bpmMult || 1; t.hot = meta.hot || null; t.cue = meta.cue != null ? meta.cue : null; t.grid = meta.grid || null; }
     const cached = await DB.get('ana', t.key);
-    if (cached && cached.version === 4 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); }
+    if (cached && cached.version === 5 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); }
     else Analyzer.enqueue(t);
   }
   updateCounts();
@@ -563,7 +564,7 @@ function setLibView(v) {
   lib.view = v;
   $$('#sideNav [data-lv]').forEach(x => x.classList.toggle('on', x.dataset.lv === v));
   const p = v.startsWith('pl:') ? Playlists.byId(v.slice(3)) : null;
-  if (p) Playlists.active = p.id;
+  if (p) { Playlists.active = p.id; Analyzer.bump(Playlists.tracks(p)); }
   const b = $(`#sideNav [data-lv="${v}"]`);
   $('#libViewLabel').textContent = p ? 'Playlist' : b ? b.textContent : '';
   updateLibHeader(); renderLibrary();
@@ -844,15 +845,37 @@ const Analyzer = {
       }
     } catch (e) { console.warn('Worker non disponibile, analisi nel thread principale', e); this.workers = null; }
   },
-  enqueue(t) { t.status = 'in coda'; this.q.push(t); renderRow(t); this.pump(); },
+  enqueue(t) { t.status = 'in coda'; if (!this.q.includes(t)) this.q.push(t); renderRow(t); this.pump(); },
+  // prima i brani che servono subito: sul deck, in coda all'Automix, nella playlist aperta
+  bump(list) {
+    const want = (Array.isArray(list) ? list : [list]).filter(t => t && !t.a && this.q.includes(t));
+    if (!want.length) return;
+    const s = new Set(want); this.q = want.concat(this.q.filter(t => !s.has(t)));
+  },
+  // mentre si suona si lascia un core libero all'audio; a deck fermi si usano tutti i worker
+  slots() { return (decks.A && decks.A.playing) || (decks.B && decks.B.playing) ? Math.max(1, this.max - 1) : this.max; },
   pump() {
     updateAnaStatus();
-    while (this.busy < this.max && this.q.length) { const t = this.q.shift(); this.busy++; this.run(t, this.busy - 1).finally(() => { this.busy--; this.pump(); }); }
+    const free = (this.workers || [0]).map((_, i) => i).filter(i => !(this.used || (this.used = new Set())).has(i));
+    while (this.busy < this.slots() && this.q.length && free.length) {
+      const t = this.q.shift(), slot = free.shift(); this.busy++; this.used.add(slot);
+      this.run(t, slot).finally(() => { this.busy--; this.used.delete(slot); this.pump(); });
+    }
+  },
+  // decodifica per l'analisi a 11 kHz (l'analisi lavora comunque a 11 kHz): 4 volte meno memoria e niente
+  // ricampionamento nel worker. Se il brano è già decodificato per un deck si riusa quello.
+  async decode(t) {
+    if (bufferCache.has(t.id)) return bufferCache.get(t.id);
+    const ab = await t.file.arrayBuffer();
+    for (const sr of [11025, 22050]) {
+      try { const oc = new OfflineAudioContext(1, 1, sr); return await oc.decodeAudioData(ab.slice(0)); } catch (e) { }
+    }
+    return await audio().decodeAudioData(ab);
   },
   async run(t, slot) {
     t.status = 'analisi…'; renderRow(t);
     try {
-      const buf = await decodeTrack(t);
+      const buf = await this.decode(t);
       const n = buf.length, mono = new Float32Array(n);
       for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) mono[i] += d[i]; }
       if (buf.numberOfChannels > 1) for (let i = 0; i < n; i++) mono[i] /= buf.numberOfChannels;
@@ -1101,7 +1124,7 @@ const Automix = {
     while (L > 8 && intro < L) L /= 2;
     return L;
   },
-  add(t) { if (!t) return; this.queue.push(t); this.renderQueue(); if (this.on && !this.plan && !this.trans) this.prepareNext(); },
+  add(t) { if (!t) return; this.queue.push(t); Analyzer.bump(t); this.renderQueue(); if (this.on && !this.plan && !this.trans) this.prepareNext(); },
   addMany(list) { list.forEach(t => this.queue.push(t)); this.renderQueue(); if (this.on && !this.plan && !this.trans) this.prepareNext(); },
   remove(i) { this.queue.splice(i, 1); this.renderQueue(); },
   move(i, d) { const j = i + d; if (j < 0 || j >= this.queue.length) return; [this.queue[i], this.queue[j]] = [this.queue[j], this.queue[i]]; this.renderQueue(); },
@@ -1663,7 +1686,10 @@ const Automix = {
     // il brano uscito torna subito al suo BPM originale (con echo e reverb dopo la coda)
     this.lead = I;
     if (this._stemsRestore) { const [a, b] = this._stemsRestore; this._stemsRestore = null; b.setStems(1, 1); setTimeout(() => a.setStems(1, 1), 1500); }
-    const restore = () => { if (this.lead !== O) { O.stop(); O.ch.resetAuto(); O.rateNow = 1; O.setRate(1); updateDeckUI(O); } };
+    // la coda (echo/riverbero) finisce dopo qualche secondo: nel frattempo sul deck può essere già caricato il
+    // prossimo brano o essere partita un'altra transizione, che non va fermata
+    const outTrack = O.track;
+    const restore = () => { if (this.lead !== O && O.track === outTrack && !(this.trans && this.trans.I === O)) { O.stop(); O.ch.resetAuto(); O.rateNow = 1; O.setRate(1); updateDeckUI(O); } };
     if (tr.tail) { O.ch.autoGain.gain.setValueAtTime(0, ctx.currentTime); setTimeout(restore, tr.tail * 1000); } else restore();
     for (const p of [I.ch.autoGain.gain, I.ch.autoLow.gain, I.ch.autoHP.frequency, I.ch.autoLP.frequency]) p.cancelScheduledValues(ctx.currentTime);
     I.ch.resetAuto();

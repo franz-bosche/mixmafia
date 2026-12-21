@@ -1159,7 +1159,14 @@ const Automix = {
   tempoFit(cur, t, mode) {
     const cb = trackBpm(cur), tr = bestTempoRatio(trackBpm(t), cb), step = tr.r - 1; // > 0: il nuovo è più veloce
     if (mode === 'climb') {
-      let f = step < -0.01 ? 0.3 * Math.max(0, 1 + (step + 0.01) / 0.04) : Math.exp(-(((step - 0.02) / 0.025) ** 2));
+      const g = this.genreOf(cur.a);
+      // reggaeton: il set di riferimento non sale a scala, suona i brani al loro BPM e salta anche di molto: il tempo conta poco
+      if (g === 'reggaeton') return Math.max(0.45, 1 - Math.abs(step) / 0.25);
+      // house/techno: tempo vicino come sempre
+      if (g === 'club') return Math.max(0, 1 - Math.abs(step) / 0.25);
+      // trap: salita lenta (+1% circa); open format: gradini Maloney (+2% circa)
+      const tgt = g === 'trap' ? 0.01 : 0.02, w = g === 'trap' ? 0.015 : 0.025;
+      let f = step < -0.01 ? 0.3 * Math.max(0, 1 + (step + 0.01) / 0.04) : Math.exp(-(((step - tgt) / w) ** 2));
       if (tr.mult !== 1 && cb < 150) f *= 0.3; // metà/doppio tempo: solo in cima alla scala
       return f;
     }
@@ -1197,7 +1204,8 @@ const Automix = {
     if (!cur || !cur.a) return cands[Math.floor(Math.random() * cands.length)];
     // prima i brani con BPM simile (entro l'8%, anche metà/doppio), poi il resto
     const climb = ($('#amEnergy') || {}).value === 'climb';
-    const near = cands.filter(t => { const r = bestTempoRatio(trackBpm(t), trackBpm(cur)).r - 1; return climb ? r >= -0.01 && r <= 0.06 : Math.abs(r) <= 0.08; });
+    const g = this.genreOf(cur.a), rng = !climb || g === 'club' ? [-0.08, 0.08] : g === 'reggaeton' ? [-0.25, 0.25] : g === 'trap' ? [-0.005, 0.04] : [-0.01, 0.06];
+    const near = cands.filter(t => { const r = bestTempoRatio(trackBpm(t), trackBpm(cur)).r - 1; return r >= rng[0] && r <= rng[1]; });
     if (near.length >= 1) cands = near;
     // scala finita (nessun brano un filo più veloce): si riparte dal tempo più vicino, come un DJ che "resetta" la scala
     const sm = climb && !near.length ? 'keep' : null;
@@ -1323,7 +1331,24 @@ const Automix = {
     }
     return (a._ff = n ? hit / n : 0.5);
   },
-  genreFast(a) { const b = a.bpm; if (b < 110) return true; if (b < 130) return false; return this.fourFloor(a) < 0.85; },
+  genreFast(a) { return this.genreOf(a) !== 'club'; },
+  // profilo di genere, ognuno con le regole del suo set di riferimento (misurati sul segnale):
+  //  club  = house/techno (cassa dritta): blend lunghi, regole di sempre
+  //  reggaeton (80-110 BPM, niente cassa dritta): set reggaeton = ogni brano al suo BPM originale, salti grandi
+  //            (80↔96↔105↔130) coperti da tagli e pause più lunghe, niente rincorse di pitch
+  //  trap (120-160 o 60-80 BPM a mezzo tempo): set trap italiana = tempo che sale piano (+0,5…1,5% a cambio), tagli alla Maloney
+  //  open  = hip hop, baile funk, edit e tutto il resto: set Maloney (gradini +1…3%, metà tempo in cima)
+  genreOf(a) {
+    if (!a) return 'open';
+    if (a._genre) return a._genre;
+    const b = a.bpm, ff = this.fourFloor(a);
+    let g;
+    if (ff >= 0.85 && b >= 110 && b < 150) g = 'club';
+    else if (b >= 80 && b < 110) g = 'reggaeton';
+    else if ((b >= 120 && b < 160) || (b >= 60 && b < 80)) g = 'trap';
+    else g = 'open';
+    return (a._genre = g);
+  },
   pace(O, I) {
     const v = ($('#amPace') || { value: 'auto' }).value;
     if (v === 'fast' || v === 'club') return v;
@@ -1339,6 +1364,12 @@ const Automix = {
     }
     // Set memory: 7 volte su 10 usa uno degli switch che fai tu a mano con BPM simili
     const mine = SetMemory.pick(diff, this.lastStyle); if (mine && Settings.fxEnabled(mine) && Math.random() < 0.7 && !(clash && !CUT_STYLES.includes(mine))) return mine;
+    // reggaeton con salto di BPM grande: nel set di riferimento il salto è coperto da un taglio o da una pausa (2-7 beat),
+    // non da una rincorsa di pitch. Non sempre: circa metà delle volte, il resto resta vario come gli altri switch.
+    if (ctx2 && ctx2.genre === 'reggaeton' && diff > 0.08 && Math.random() < 0.5) {
+      const cut = ['silence', 'silence', 'slam'].filter(x => x !== this.lastStyle && Settings.fxEnabled(x));
+      if (cut.length) return cut[Math.floor(Math.random() * cut.length)];
+    }
     const P = fast ? FAST_POOLS : RANDOM_POOLS;
     // tonalità che si scontrano: niente blend lunghi (due armonie insieme suonano male), meglio tagli ed effetti
     const pool = (diff <= 0.08 ? P.near : diff <= 0.2 ? P.mid : P.far).filter(x => x !== this.lastStyle && (x !== 'vocalswap' || Stems.ok) && Settings.fxEnabled(x) && (!clash || CUT_STYLES.includes(x)));
@@ -1354,7 +1385,7 @@ const Automix = {
     const oBpm = a.bpm * O.rate;
     const kr = compat({ bpm: b.bpm, key: a.key, energy: a.energy }, { bpm: b.bpm, key: b.key, energy: b.energy }).key;
     const iFull = (b.introEnd - b.mixIn) < 8;
-    const pace = this.pace(O, I), sctx = { pace, keyS: kr.s };
+    const pace = this.pace(O, I), genre = this.genreOf(a), sctx = { pace, keyS: kr.s, genre };
     const drop = this.dropOf(b);
     const base = a.phraseOffset % 16;
     const ceil16 = (k) => base + Math.ceil((k - base) / 16) * 16, floor16 = (k) => base + Math.floor((k - base) / 16) * 16;
@@ -1447,10 +1478,19 @@ const Automix = {
     if (style === 'slam' && !ib) {
       const KILL = [4, 4, 4, 4, 8, 8, 8, 16, 16];
       E = mode === 'now' ? 4 : KILL[((O.track ? O.track.id : 0) * 31 + (I.track ? I.track.id : 0) * 17) % KILL.length];
-      R = diff >= 0.005 && diff <= 0.06 ? 16 : 0;
+      // reggaeton: ogni brano al suo BPM originale, niente spinta di pitch prima del drop (come nel set di riferimento)
+      R = genre !== 'reggaeton' && diff >= 0.005 && diff <= 0.06 ? 16 : 0;
       if (mode !== 'now' && where) where += E >= 16 ? ' · bassi via 4 battute' : E >= 8 ? ' · bassi via 2 battute' : ' · bassi via 1 battuta';
     }
-    return { m, L, R, E,
+    // reggaeton, salto di BPM grande coperto da una pausa: più lunga che negli altri generi (set di riferimento: 1-7 beat,
+    // spesso 2-3). La lunghezza cambia da coppia a coppia, così non è sempre uguale.
+    if (style === 'silence' && genre === 'reggaeton' && diff > 0.08 && mode !== 'now' && !ib) {
+      const PAUSE = [1, 2, 2, 3, 3, 4];
+      E = 1 + PAUSE[((O.track ? O.track.id : 0) * 13 + (I.track ? I.track.id : 0) * 7) % PAUSE.length];
+      if (where) where += ` · pausa ${E - 1} beat`;
+    }
+    if (mode !== 'now' && where && genre !== 'open') where += genre === 'club' ? ' · house/techno' : genre === 'trap' ? ' · trap' : ' · reggaeton';
+    return { m, L, R, E, genre,
       inBeat, rO, mult: t.mult, oBpm, iBpm: b.bpm, diff, style, kind: f.kind, where, keyLabel: kr.label, mode, sel, ib, pace, drop };
   },
   mixNow() {

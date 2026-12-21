@@ -469,16 +469,16 @@ async function addFiles(files, opt = {}) {
     const key = f.name + '|' + f.size + '|' + f.lastModified;
     if (lib.tracks.some(t => t.key === key)) continue;
     const pn = parseName(f.name);
-    const t = { id: nextId++, key, file: f, name: f.name, title: pn.title, artist: pn.artist, status: 'in coda', a: null, bpmMult: 1, hot: null };
+    const t = { id: nextId++, key, file: f, name: f.name, title: pn.title, artist: pn.artist, status: 'in coda', a: null, bpmMult: 1, hot: null, usb: opt.usb || null };
     lib.tracks.push(t); added.push(t);
-    if (!opt.restore) DB.put('files', key, { file: f, added: Date.now() }).then(r => { if (r === null) toast('Spazio del browser pieno: il brano resta solo fino alla chiusura'); });
+    if (!opt.restore && !opt.usb) DB.put('files', key, { file: f, added: Date.now() }).then(r => { if (r === null) toast('Spazio del browser pieno: il brano resta solo fino alla chiusura'); });
   }
   if (added.length && Playlists.list.some(p => p.keys.some(k => k.startsWith('rb-missing|')))) {
     const m = new Map(added.map(t => ['rb-missing|' + t.name.toLowerCase(), t.key]));
     for (const p of Playlists.list) p.keys = p.keys.map(k => m.get(k) || k);
     Playlists.save(); Playlists.renderSide();
   }
-  if (!opt.restore && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  if (!opt.restore && !opt.usb && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   renderLibrary();
   for (const t of added) {
     readTags(t.file).then(tags => { if (tags.title) t.title = tags.title; if (tags.artist) t.artist = tags.artist; renderRow(t); });
@@ -489,7 +489,7 @@ async function addFiles(files, opt = {}) {
     else Analyzer.enqueue(t);
   }
   updateCounts();
-  if (!opt.restore) toast(added.length + ' brani aggiunti (restano in libreria anche dopo la chiusura)');
+  if (!opt.restore && !opt.quiet) toast(added.length + ' brani aggiunti (restano in libreria anche dopo la chiusura)');
   return added;
 }
 async function restoreLibrary() {
@@ -880,6 +880,7 @@ function libFiltered() {
   const plv = view.startsWith('pl:') ? Playlists.byId(view.slice(3)) : null;
   if (plv) arr = Playlists.tracks(plv);
   if (view === 'played') arr = arr.filter(t => Automix.played.has(t.id) || t.wasPlayed);
+  if (view === 'usb') arr = arr.filter(t => t.usb);
   if (view === 'A' || view === 'B') {
     const d = decks[view];
     if (d && d.track && d.track.a) {
@@ -2212,6 +2213,229 @@ function toggleRec() {
   recorder.start(1000); SetHistory.recStart(); $('#rec').classList.add('on'); $('#rec').querySelector('.lbl').textContent = 'Stop';
 }
 
+// ---------- rekordbox su chiavetta: PIONEER/rekordbox/export.pdb (DeviceSQL) + file di analisi ANLZ ----------
+const RekordboxPdb = {
+  str(b, dv, o) {
+    const k = b[o];
+    if (k === 0x40 || k === 0x90) { const n = dv.getUint16(o + 1, true) - 4, s = b.subarray(o + 4, o + 4 + n); return k === 0x90 ? new TextDecoder('utf-16le').decode(s) : new TextDecoder('latin1').decode(s); }
+    if (k & 1) { const n = (k >> 1) - 1; return new TextDecoder('latin1').decode(b.subarray(o + 1, o + 1 + n)); }
+    return '';
+  },
+  // tutte le righe di una tabella: pagine collegate, gruppi di 16 righe in fondo alla pagina
+  rows(b, dv, type) {
+    const ps = dv.getUint32(4, true), nt = dv.getUint32(8, true), out = [];
+    for (let i = 0; i < nt; i++) {
+      const o = 28 + i * 16; if (dv.getUint32(o, true) !== type) continue;
+      let pg = dv.getUint32(o + 8, true); const last = dv.getUint32(o + 12, true), seen = new Set();
+      while (!seen.has(pg) && (pg + 1) * ps <= b.length) {
+        seen.add(pg); const p = pg * ps;
+        if (dv.getUint32(p + 8, true) === type && !(b[p + 0x1b] & 0x40)) {
+          const small = b[p + 0x18], large = dv.getUint16(p + 0x22, true), n = large > small && large !== 0x1fff ? large : small;
+          for (let g = 0; g * 16 < n; g++) {
+            const base = p + ps - g * 0x24, flags = dv.getUint16(base - 4, true);
+            for (let r = 0; r < 16 && g * 16 + r < n; r++) if ((flags >> r) & 1) out.push(p + 0x28 + dv.getUint16(base - (6 + 2 * r), true));
+          }
+        }
+        if (pg === last) break; pg = dv.getUint32(p + 12, true);
+      }
+    }
+    return out;
+  },
+  parse(buf) {
+    const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const artists = new Map();
+    for (const r of this.rows(b, dv, 2)) { const sub = dv.getUint16(r, true), ofs = sub === 0x64 ? dv.getUint16(r + 10, true) : b[r + 9]; artists.set(dv.getUint32(r + 4, true), this.str(b, dv, r + ofs)); }
+    const tracks = new Map();
+    for (const r of this.rows(b, dv, 0)) {
+      const s = (i) => this.str(b, dv, r + dv.getUint16(r + 0x5e + i * 2, true));
+      const id = dv.getUint32(r + 0x48, true);
+      tracks.set(id, { id, title: s(17), file: s(19), path: s(20), anlz: s(14), artist: artists.get(dv.getUint32(r + 0x44, true)) || '', bpm: dv.getUint32(r + 0x38, true) / 100 });
+    }
+    const lists = [];
+    for (const r of this.rows(b, dv, 7)) lists.push({ parent: dv.getUint32(r, true), sort: dv.getUint32(r + 8, true), id: dv.getUint32(r + 12, true), folder: dv.getUint32(r + 16, true) !== 0, name: this.str(b, dv, r + 20) });
+    const ents = [];
+    for (const r of this.rows(b, dv, 8)) ents.push({ idx: dv.getUint32(r, true), track: dv.getUint32(r + 4, true), list: dv.getUint32(r + 8, true) });
+    return { tracks, lists, ents };
+  },
+  // ANLZ (.DAT/.EXT, big endian): PQTZ = griglia, PCOB/PCO2 = memory cue e hot cue (tempi in ms)
+  anlz(buf) {
+    const b = buf instanceof Uint8Array ? buf : new Uint8Array(buf), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    const tag = (o) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+    if (b.length < 12 || tag(0) !== 'PMAI') return null;
+    const res = { hot: [null, null, null, null], mem: [], grid: null }; let o = dv.getUint32(4);
+    while (o + 12 <= b.length) {
+      const t = tag(o), lh = dv.getUint32(o + 4), lt = dv.getUint32(o + 8); if (lt < 12) break;
+      if (t === 'PQTZ' && !res.grid) {
+        const n = dv.getUint32(o + 20), beats = [];
+        for (let k = 0; k < n && o + 24 + k * 8 + 8 <= b.length; k++) beats.push(dv.getUint32(o + 24 + k * 8 + 4) / 1000);
+        if (beats.length > 8) { const bl = (beats[beats.length - 1] - beats[0]) / (beats.length - 1); if (bl > 0.2 && bl < 1.5) res.grid = { bpm: 60 / bl, first: beats[0] }; }
+      } else if (t === 'PCOB' || t === 'PCO2') {
+        let e = o + lh;
+        while (e + 12 <= o + lt) {
+          const et = tag(e), le = dv.getUint32(e + 8); if (le < 12) break;
+          const hc = dv.getUint32(e + 12), time = dv.getUint32(e + (et === 'PCP2' ? 20 : 32)) / 1000;
+          if (et === 'PCPT' || et === 'PCP2') { if (hc === 0) res.mem.push(time); else if (hc <= 4 && res.hot[hc - 1] == null) res.hot[hc - 1] = time; }
+          e += le;
+        }
+      }
+      o += lt;
+    }
+    res.mem.sort((x, y) => x - y);
+    return res;
+  },
+  // importa nel MixMafia: brani abbinati per nome file; readFile(percorso) legge i file ANLZ dalla chiavetta
+  async import(buf, readFile) {
+    const db = this.parse(buf), by = DJImport.byName(); let matched = 0, cues = 0, grids = 0;
+    for (const r of db.tracks.values()) {
+      const t = by.get(DJImport.base(r.file || r.path)); if (!t) continue; matched++;
+      if (r.title && t.title === parseName(t.name).title) t.title = r.title; if (r.artist && !t.artist) t.artist = r.artist;
+      if (!r.anlz || !readFile) { renderRow(t); continue; }
+      let a = null; try { a = this.anlz(await readFile(r.anlz)); } catch (e) { }
+      if (a && !a.hot.some(x => x != null)) { try { const x = this.anlz(await readFile(r.anlz.replace(/\.DAT$/i, '.EXT'))); if (x) a.hot = x.hot; } catch (e) { } }
+      if (a) {
+        cues += DJImport.cue(t, a.hot);
+        if (a.mem.length && t.cue == null) t.cue = a.mem[0];
+        if (a.grid) { t.grid = a.grid; grids++; }
+        saveTrackMeta(t); refreshGrid(t);
+      }
+      renderRow(t);
+    }
+    const byId = new Map(db.lists.map(l => [l.id, l])), full = (l) => { const p = []; let x = l, g = 0; while (x && g++ < 20) { p.unshift(x.name); x = byId.get(x.parent); } return p.join(' / '); };
+    let nPl = 0;
+    for (const l of db.lists.filter(l => !l.folder).sort((x, y) => x.sort - y.sort)) {
+      const es = db.ents.filter(e => e.list === l.id).sort((x, y) => x.idx - y.idx); if (!es.length) continue;
+      DJImport.pl(full(l), es.map(e => db.tracks.get(e.track)).filter(Boolean).map(r => DJImport.base(r.file || r.path)), 'rekordbox'); nPl++;
+    }
+    return { msg: `rekordbox: ${nPl} playlist, ${matched}/${db.tracks.size} brani, ${cues} hot cue, ${grids} griglie`, playlists: nPl, matched, cues, grids };
+  }
+};
+
+// ======================= Chiavetta (come sulle console) =======================
+// App desktop: la chiavetta con "Engine Library" o "PIONEER" viene vista appena la inserisci.
+// Browser: la scegli una volta, MixMafia ricorda il permesso e la rilegge da sola alle aperture successive.
+// Si leggono i database (Engine m.db, rekordbox export.pdb + ANLZ); i brani restano sulla chiavetta (non copiati).
+const Usb = {
+  dev: null, busy: false, tracks: 0, SKIP: /^(\.|\$|System Volume Information$|RECYCLER$|PIONEER$|Engine Library$)/i,
+  supported() { return !!(window.mmUsb || window.showDirectoryPicker); },
+  // adattatori: stessa interfaccia per la cartella del browser e per l'app desktop
+  fromHandle(h) {
+    const dirs = new Map([['', h]]);
+    const dir = async (rel) => {
+      if (dirs.has(rel)) return dirs.get(rel);
+      const i = rel.lastIndexOf('/'), parent = await dir(i < 0 ? '' : rel.slice(0, i));
+      const d = await parent.getDirectoryHandle(rel.slice(i + 1)); dirs.set(rel, d); return d;
+    };
+    return {
+      name: h.name, kind: 'browser',
+      async list(rel) { const d = await dir(rel), out = []; for await (const [n, x] of d.entries()) out.push({ name: n, dir: x.kind === 'directory' }); return out; },
+      async file(rel) { const i = rel.lastIndexOf('/'), d = await dir(i < 0 ? '' : rel.slice(0, i)); return (await d.getFileHandle(rel.slice(i + 1))).getFile(); },
+      async bytes(rel) { return new Uint8Array(await (await this.file(rel)).arrayBuffer()); }
+    };
+  },
+  fromDesktop(root, name) {
+    const A = window.mmUsb, ab = (u) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
+    return {
+      name, root, kind: 'desktop',
+      list: (rel) => A.list(root, rel),
+      async file(rel, info) {
+        const st = info || await A.stat(root, rel), nm = rel.split('/').pop();
+        const lazy = (s, e) => ({ arrayBuffer: async () => ab(await A.read(root, rel, s, e)) });
+        return { name: nm, size: st.size, lastModified: Math.round(st.mtime), type: '', arrayBuffer: () => lazy(0, st.size).arrayBuffer(), slice: (s, e) => lazy(s, Math.min(e == null ? st.size : e, st.size)) };
+      },
+      async bytes(rel) { return new Uint8Array(await A.read(root, rel)); }
+    };
+  },
+  // trova i brani audio sulla chiavetta (salta le cartelle di sistema e dei software DJ)
+  async index(fs) {
+    const out = new Map(), q = [['', 0]];
+    while (q.length && out.size < 20000) {
+      const [rel, depth] = q.shift(); let ents = [];
+      try { ents = await fs.list(rel); } catch (e) { continue; }
+      for (const e of ents) {
+        const p = rel ? rel + '/' + e.name : e.name;
+        if (e.dir) { if (depth < 8 && !this.SKIP.test(e.name)) q.push([p, depth + 1]); }
+        else if (AUDIO_EXT.test(e.name) && !e.name.startsWith('._')) { const k = e.name.toLowerCase(); if (!out.has(k)) out.set(k, { rel: p, info: e.size != null ? { size: e.size, mtime: e.mtime } : null }); }
+      }
+    }
+    return out;
+  },
+  async tryBytes(fs, rel) { try { return await fs.bytes(rel); } catch (e) { return null; } },
+  async scan(fs) {
+    if (this.busy) return; this.busy = true; this.dev = fs; this.render('Leggo la chiavetta…');
+    try {
+      const eng = await this.tryBytes(fs, 'Engine Library/Database2/m.db'), pdb = await this.tryBytes(fs, 'PIONEER/rekordbox/export.pdb');
+      const idx = await this.index(fs);
+      // quali brani servono: quelli nei database; senza database tutti i brani audio della chiavetta
+      let want = null;
+      if (eng || pdb) {
+        want = new Set();
+        if (eng) { try { const db = SQLiteRO.open(eng.buffer.slice(eng.byteOffset, eng.byteOffset + eng.byteLength)); for (const r of db.select('Track') || []) want.add(DJImport.base(r.filename || r.path)); } catch (e) { console.warn(e); } }
+        if (pdb) { try { for (const r of RekordboxPdb.parse(pdb).tracks.values()) want.add(DJImport.base(r.file || r.path)); } catch (e) { console.warn(e); } }
+      }
+      const files = [];
+      for (const [k, v] of idx) if (!want || want.has(k)) { try { files.push(await fs.file(v.rel, v.info)); } catch (e) { } if (files.length >= 5000) break; }
+      const added = await addFiles(files, { usb: fs.name, quiet: true });
+      const ks = new Set(files.map(f => f.name + '|' + f.size + '|' + f.lastModified)); for (const t of lib.tracks) if (ks.has(t.key)) t.usb = fs.name;
+      const msgs = [];
+      if (eng) { try { msgs.push((await EngineDJ.importFile(new Blob([eng]))).msg); } catch (e) { msgs.push('Engine DJ: database non leggibile'); console.warn(e); } }
+      if (pdb) { try { msgs.push((await RekordboxPdb.import(pdb, (p) => fs.bytes(p.replace(/^\/+/, '')))).msg); } catch (e) { msgs.push('rekordbox: database non leggibile'); console.warn(e); } }
+      Playlists.save(); Playlists.renderSide(); updateLibHeader();
+      this.tracks = lib.tracks.filter(t => t.usb === fs.name).length;
+      toast(`Chiavetta "${fs.name}": ${this.tracks} brani${msgs.length ? ' · ' + msgs.join(' · ') : (want ? '' : ' (nessun database Engine o rekordbox: aggiunti i brani delle cartelle)')}`, 8000);
+      renderLibrary();
+    } catch (e) { console.warn(e); toast('Non riesco a leggere la chiavetta'); }
+    this.busy = false; this.render();
+  },
+  // scollega: tolgo dalla libreria i brani della chiavetta (non quelli sui deck)
+  detach(quiet) {
+    const name = this.dev && this.dev.name; if (!name) return;
+    const keep = new Set([decks.A.track, decks.B.track]);
+    lib.tracks = lib.tracks.filter(t => t.usb !== name || keep.has(t));
+    Automix.queue = Automix.queue.filter(t => lib.tracks.includes(t)); Automix.renderQueue && Automix.renderQueue();
+    this.dev = null; this.tracks = 0; if (lib.view === 'usb') setLibView('all'); else renderLibrary();
+    updateCounts(); this.render(); if (!quiet) toast('Chiavetta scollegata');
+  },
+  async pick() {
+    if (window.mmUsb) { toast('Inserisci la chiavetta: MixMafia la trova da sola'); return; }
+    let h; try { h = await window.showDirectoryPicker({ id: 'mm-usb', mode: 'read' }); } catch (e) { return; }
+    DB.put('meta', '__usbHandle', h); this.saved = h; await this.scan(this.fromHandle(h));
+  },
+  async reconnect() {
+    const h = this.saved; if (!h) return this.pick();
+    try { if ((await h.requestPermission({ mode: 'read' })) !== 'granted') return; } catch (e) { return this.pick(); }
+    await this.scan(this.fromHandle(h));
+  },
+  render(msg) {
+    const el = $('#usbBox'); if (!el) return;
+    if (!this.supported()) { el.innerHTML = ''; return; }
+    const ic = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3h8v6H8z"/><path d="M6 9h12v8a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4z"/><path d="M10.5 5.5h0M13.5 5.5h0"/></svg>';
+    if (msg) { el.innerHTML = `<button disabled>${ic}<span>${escapeHtml(msg)}</span></button>`; return; }
+    if (this.dev) { el.innerHTML = `<div class="usbrow"><button data-lv="usb" class="${lib.view === 'usb' ? 'on' : ''}" title="Brani della chiavetta">${ic}<span>${escapeHtml(this.dev.name)}</span> <span class="cnt">${this.tracks}</span></button><button class="ib" id="usbOff" title="Scollega la chiavetta"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l7 8H5z"/><path d="M5 17h14"/></svg></button></div>`; return; }
+    if (window.mmUsb) { el.innerHTML = `<div class="hint usbhint">${ic}Inserisci una chiavetta Engine o rekordbox</div>`; return; }
+    el.innerHTML = this.saved ? `<button id="usbGo" title="Rileggi la chiavetta scelta l'ultima volta">${ic}<span>Ricollega "${escapeHtml(this.saved.name)}"</span></button>` : `<button id="usbGo" title="Scegli la chiavetta (o la cartella) con Engine Library o PIONEER: la prossima volta si ricollega da sola">${ic}<span>Collega chiavetta</span></button>`;
+  },
+  async init() {
+    const el = $('#usbBox'); if (!el) return;
+    el.addEventListener('click', (e) => {
+      if (e.target.closest('#usbOff')) { this.detach(); if (!window.mmUsb) { this.saved = null; DB.del('meta', '__usbHandle'); this.render(); } return; }
+      if (e.target.closest('#usbGo')) this.saved ? this.reconnect() : this.pick();
+    });
+    this.render();
+    if (window.mmUsb) {
+      const sync = async (list) => {
+        const cur = this.dev && this.dev.root;
+        if (cur && !list.some(d => d.root === cur)) this.detach();
+        if (!this.dev && list.length) await this.scan(this.fromDesktop(list[0].root, list[0].name));
+      };
+      window.mmUsb.onChange(sync); sync(await window.mmUsb.drives()); return;
+    }
+    if (!window.showDirectoryPicker) return;
+    const h = await DB.get('meta', '__usbHandle').catch(() => null); if (!h || !h.queryPermission) return;
+    this.saved = h; this.render();
+    try { if ((await h.queryPermission({ mode: 'read' })) === 'granted') await this.scan(this.fromHandle(h)); } catch (e) { }
+  }
+};
+
 // ======================= Storico dei set =======================
 // Ogni brano che resta in onda (deck in play e udibile) per almeno 20 s entra nella scaletta della serata.
 // Una serata finisce dopo 3 ore senza brani. Se registri, la scaletta ha anche i tempi della registrazione.
@@ -2415,7 +2639,7 @@ function init() {
   SetMemory.load(); $('#amLearn').checked = SetMemory.on; $('#amLearn').onchange = (e) => { SetMemory.on = e.target.checked; localStorage.setItem('mmLearn', SetMemory.on ? '1' : '0'); };
   $('#amLearnInfo').onclick = (e) => { e.preventDefault(); if (!SetMemory.data.n) return; const n = Date.now(); if (n - (SetMemory._rc || 0) < 3000) { SetMemory._rc = 0; SetMemory.reset(); } else { SetMemory._rc = n; toast('Clicca di nuovo per dimenticare lo stile imparato'); } };
   for (const b of $$('.livemash')) b.onclick = () => LiveMash.toggle();
-  Settings.init(); SetHistory.bind();
+  Settings.init(); SetHistory.bind(); Usb.init();
   { const q = $('#quantize'), setQ = (on) => { q.checked = on; q.classList.toggle('on', on); q.setAttribute('aria-pressed', on); localStorage.setItem('mmQuantize', on ? '1' : '0'); }; setQ(localStorage.getItem('mmQuantize') !== '0'); q.onclick = () => setQ(!q.checked); }
   $('#coachBtn').classList.toggle('on', Coach.on); $('#coachBtn').onclick = () => Coach.toggle();
   $('#helpClose').onclick = () => $('#help').hidden = true;
@@ -2465,7 +2689,7 @@ function init() {
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
-  window.__dj = { SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, LiveMash, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
+  window.__dj = { Usb, RekordboxPdb, SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, LiveMash, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
 }
 let focusDeck = null;
 function setFocusDeck(d) { focusDeck = d; for (const x of [decks.A, decks.B]) x.el.classList.toggle('focus', x === d); }

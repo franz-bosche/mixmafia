@@ -552,3 +552,13 @@ body.motion-reduced *,body.motion-reduced *::before,body.motion-reduced *::after
 .hs-m{color:var(--faint);font-size:11.5px;font-variant-numeric:tabular-nums}
 .hs-items .dotc{width:8px;height:8px;border-radius:50%}
 .hs-empty{color:var(--dim);max-width:52ch;line-height:1.5;background:rgba(255,255,255,.025);border-radius:14px;padding:6px 18px}
+/* Chiavetta */
+#usbBox button:not(.ib){display:flex;align-items:center;gap:9px;width:100%}
+#usbBox button:not(.ib) > svg,.usbhint svg{width:15px;height:15px;flex:none;opacity:.75}
+#usbBox button span:first-of-type{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#usbBox button[disabled]{opacity:.7;cursor:default}
+#usbBox button[disabled] svg{animation:pulse 1.4s ease-in-out infinite}
+.usbrow{display:flex;align-items:center;gap:2px}
+.usbrow button[data-lv]{flex:1;min-width:0}
+.usbhint{display:flex;align-items:center;gap:9px;padding:6px 10px;font-size:12px}
+@keyframes pulse{50%{opacity:.25}}

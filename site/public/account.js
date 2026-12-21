@@ -1,4 +1,4 @@
-import { sb, cfg, $, session, api, msg } from '/mm.js';
+import { sb, cfg, $, session, api, msg, askReset } from '/mm.js';
 
 const params = new URLSearchParams(location.search);
 let signup = params.has('signup');
@@ -47,8 +47,52 @@ $('#forgot').onclick = async (e) => {
   e.preventDefault();
   const email = $('#email').value.trim();
   if (!email) return msg($('#authMsg'), 'Scrivi prima la tua email.', true);
-  await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + '/account' });
+  const { error } = await askReset(email, location.origin + '/account');
+  if (error) return msg($('#authMsg'), error.status === 429 ? 'Hai già chiesto un link da poco. Aspetta qualche minuto e riprova.' : 'Non riesco a mandare l\'email adesso. Riprova tra poco.', true);
   msg($('#authMsg'), 'Se l\'email è registrata riceverai un link per scegliere una nuova password.');
+};
+
+// --- nuova password: il link dell'email torna qui con i dati nell'indirizzo, che togliamo subito ---
+const RESET = 'mm_reset';   // resta nella scheda: ricaricando la pagina il campo c'è ancora
+let linkMsg = '';
+async function readLink() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (!h.has('access_token') && !h.has('error_code')) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  const dead = 'Questo link è scaduto o è già stato usato. Se stavi cambiando password, scrivi la tua email e premi "Password dimenticata?" per riceverne un altro.';
+  if (h.has('error_code')) { linkMsg = h.get('error_code') === 'otp_expired' ? dead : 'Il link non ha funzionato. Riprova ad accedere.'; return; }
+  if (h.get('type') !== 'recovery') return;
+  sessionStorage.setItem(RESET, '1');
+  const { error } = await sb.auth.setSession({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token') || '' });
+  if (error) { sessionStorage.removeItem(RESET); linkMsg = dead; }
+}
+function showReset(email) {
+  if (!$('#reset').classList.contains('hidden')) return;
+  $('#auth').classList.add('hidden'); $('#me').classList.add('hidden'); $('#reset').classList.remove('hidden');
+  document.title = 'Nuova password · MixMafia';
+  $('#resetSub').textContent = 'Per l\'account ' + email + '.'; $('#resetMail').value = email;
+  $('#newPw').focus();
+}
+function endReset(text) {
+  sessionStorage.removeItem(RESET); $('#newPw').value = ''; $('#reset').classList.add('hidden');
+  linkMsg = text || ''; return show();
+}
+$('#pwShow').onclick = (e) => {
+  const on = $('#newPw').type === 'password'; $('#newPw').type = on ? 'text' : 'password';
+  e.currentTarget.textContent = on ? 'Nascondi' : 'Mostra'; e.currentTarget.setAttribute('aria-pressed', String(on));
+};
+$('#resetSkip').onclick = (e) => { e.preventDefault(); endReset(); };
+$('#resetForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = $('#resetBtn'); b.disabled = true; msg($('#resetMsg'), '');
+  try {
+    const { error } = await sb.auth.updateUser({ password: $('#newPw').value });
+    if (!error) return await endReset('Password cambiata.');
+    msg($('#resetMsg'), error.code === 'same_password' ? 'È la password che usi già. Scegline una diversa.'
+      : error.code === 'weak_password' ? 'Password troppo facile da indovinare. Provane una più lunga, con lettere e numeri.'
+      : error.name === 'AuthSessionMissingError' || error.status === 401 || error.status === 403 ? 'Il link è scaduto. Torna all\'accesso e chiedine un altro.'
+      : 'Non riesco a salvarla adesso. Riprova tra poco.', true);
+  } finally { b.disabled = false; }
 };
 $('#logout').onclick = async () => { await sb.auth.signOut(); for (const k of ['mm_device', 'mm_acc_name', 'mm_acc_avatar']) localStorage.removeItem(k); location.href = '/'; };
 
@@ -352,7 +396,8 @@ $('#openWeb').onclick = async () => {
 let shown = null;
 async function show() {
   const s = await session();
-  if (!s) { $('#auth').classList.remove('hidden'); $('#me').classList.add('hidden'); authMode(); return; }
+  if (!s) { $('#auth').classList.remove('hidden'); $('#me').classList.add('hidden'); authMode(); if (linkMsg) { msg($('#authMsg'), linkMsg, true); linkMsg = ''; } return; }
+  if (sessionStorage.getItem(RESET)) return showReset(s.user.email);
   if (next && next.startsWith('/') && !next.startsWith('//')) { location.href = next; return; }
   if (shown === s.user.id) return;   // l'accesso può avvisare più volte
   shown = s.user.id;
@@ -365,6 +410,7 @@ async function show() {
   paintMe(); paintDraft();
   if (params.has('pay') && !location.hash) history.replaceState(null, '', location.pathname + location.search + '#fatturazione');
   route();
+  if (linkMsg) { msg($('#meMsg'), linkMsg); linkMsg = ''; }
   try {
     let p = await api('license');
     if (p.status === 'none' && !p.trialUsed) p = { ...p, ...(await api('start-trial')) };   // la prova parte alla prima apertura dell'account
@@ -384,4 +430,5 @@ async function show() {
   } catch (e) { shown = null; $('#meMenu').classList.remove('hidden'); msg($('#meMsg'), e.message, true); }
 }
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN') show(); });
+await readLink();
 show();

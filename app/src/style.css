@@ -78,6 +78,8 @@ header .spacer{flex:1}
 .pill-btn .dot{width:8px;height:8px;border-radius:50%;background:var(--bad);opacity:.85}
 #rec.on{background:rgba(255,92,114,.16);border-color:rgba(255,92,114,.5)}
 #rec.on .dot{animation:pulse 1.1s infinite}
+#rec .lbl{font-variant-numeric:tabular-nums}
+#rec.arm{background:var(--bad);border-color:var(--bad);color:#fff}#rec.arm .dot{background:#fff}
 @keyframes pulse{50%{opacity:.25;transform:scale(.8)}}
 .round-sm{width:30px;height:30px;border-radius:50%;padding:0;display:grid;place-items:center;font-weight:650}
 

@@ -299,6 +299,8 @@ class Deck {
       this.setRate(1);
       this.renderOverview(); { const ov = this.el.querySelector('canvas'); if (ov) { ov.classList.remove('swap'); void ov.offsetWidth; ov.classList.add('swap'); } } updateDeckUI(this); renderLibraryMarks(); Mashup.refreshIfFollowing();
       t.wasPlayed = true; if (lib.view === this.id) renderLibrary();
+      // brano caricato a mano sul deck libero mentre l'Automix è attivo: diventa il prossimo (in entrambe le modalità)
+      if (Automix.on && !Automix.trans && !Automix._loading && Automix.lead && Automix.lead.other === this && Automix.lead.playing) setTimeout(() => { if (Automix.on && !Automix.trans && this.track === t) Automix.prepareNext(t); }, 0);
       return true;
     } catch (e) {
       console.error(e); toast('Impossibile leggere ' + t.name + ' (formato non supportato?)');
@@ -1050,15 +1052,25 @@ const FX = [
   { id: 'backspin', name: 'Backspin', kind: 'fx', beats: 1, desc: 'Il disco gira all\'indietro' },
   { id: 'scratch', name: 'Scratch', kind: 'fx', beats: 2, desc: 'Baby scratch sull\'ultimo beat' },
   { id: 'filter', name: 'Filter sweep', kind: 'fx', beats: 8, desc: 'Passa-alto che sale per 2 battute' },
-  { id: 'reverb', name: 'Reverb wash', kind: 'fx', beats: 2, desc: 'Coda di riverbero sul vecchio brano' }
+  { id: 'reverb', name: 'Reverb wash', kind: 'fx', beats: 2, desc: 'Coda di riverbero sul vecchio brano' },
+  { id: 'slam', name: 'Taglio sul drop', kind: 'fx', beats: 0, desc: 'Il vecchio finisce la frase, il nuovo entra di colpo sul suo drop (stile trap e reggaeton)' },
+  { id: 'silence', name: 'Pausa e drop', kind: 'fx', beats: 2, desc: 'Il vecchio si chiude e si ferma per un beat, poi il drop del nuovo esplode' }
 ];
 const fxById = (id) => FX.find(f => f.id === id);
 const STYLE_NAMES = Object.fromEntries(FX.map(f => [f.id, f.name]));
 const RANDOM_POOLS = {
   near: ['bassswap', 'eqblend', 'eqblend', 'vocalswap', 'xfilter', 'breakdown', 'looproll', 'looproll', 'roll', 'echo', 'filter'],      // BPM entro l'8%
   mid: ['looproll', 'looproll', 'echo', 'brake', 'scratch', 'roll', 'tapestop', 'reverb'],                      // 8-20%
-  far: ['brake', 'scratch', 'backspin', 'echo', 'tapestop', 'roll', 'reverb', 'brake', 'scratch']               // oltre il 20%
+  far: ['brake', 'scratch', 'backspin', 'echo', 'tapestop', 'roll', 'reverb', 'brake', 'scratch', 'silence', 'slam']               // oltre il 20%
 };
+// set "veloce" (trap, reggaeton, hip hop): come nei set latini/open format, tagli corti e drop secchi, blend brevi
+const FAST_POOLS = {
+  near: ['slam', 'slam', 'silence', 'echo', 'bassswap', 'eqblend', 'looproll', 'backspin', 'roll', 'vocalswap'],
+  mid: ['slam', 'silence', 'echo', 'looproll', 'backspin', 'brake', 'scratch', 'roll'],
+  far: ['silence', 'slam', 'echo', 'brake', 'backspin', 'scratch', 'tapestop']
+};
+// stili senza blend lungo: si usano quando le tonalità si scontrano
+const CUT_STYLES = ['slam', 'silence', 'echo', 'looproll', 'backspin', 'brake', 'roll', 'scratch', 'filter', 'reverb'];
 const Automix = {
   fxChoice: 'looproll', oneShot: false, lastStyle: null,
   on: false, queue: [], lead: null, plan: null, trans: null, timer: null, played: new Set(), firstMix: false,
@@ -1162,14 +1174,20 @@ const Automix = {
     const O = this.lead; if (!O || !O.a) return;
     const I = O.other;
     let t = preloaded || null;
+    const full = $('#amAuto').checked;
+    if (!t && !full) {
+      // Automix parziale: niente caricamenti automatici, mixa solo verso il brano che carichi tu sull'altro deck
+      if (I.track && I.buffer && I.track !== O.track && I.track !== this.lastOut) t = I.track;
+      else { this.status('Automix parziale: carica tu il prossimo brano sul deck ' + I.id + ', poi la transizione la fa da solo.'); return; }
+    }
     if (!t) {
       t = this.queue[0];
       if (t) { this.queue.shift(); this.renderQueue(); }
-      else if ($('#amAuto').checked) t = this.pickNext(O.track, new Set([...this.played, O.track.id]));
+      else t = this.pickNext(O.track, new Set([...this.played, O.track.id]));
     }
     if (!t) { this.status('Nessun altro brano da mixare: questo resta in onda fino alla fine. Aggiungi brani in coda per continuare.'); return; }
     if (!t.a) { this.status('Il prossimo brano è ancora in analisi…'); this.queue.unshift(t); setTimeout(() => this.on && !this.plan && !this.trans && this.prepareNext(), 1500); return; }
-    if (!(I.track === t && I.buffer)) { const ok = await I.load(t, { force: true }); if (!ok) return this.prepareNext(); }
+    if (!(I.track === t && I.buffer)) { this._loading = true; let ok = false; try { ok = await I.load(t, { force: true }); } finally { this._loading = false; } if (!ok) return this.prepareNext(); }
     I.stop(); I.rateNow = 1; I.setRate(1); I.ch.resetAuto(); I.ch.autoGain.gain.setValueAtTime(0, ctx.currentTime); I.syncOn = false; I.loop = null;
     this.plan = this.makePlan(O, I, $('#amPoint').value || 'smart');
     this.status();
@@ -1187,15 +1205,39 @@ const Automix = {
     }
     return out;
   },
-  chooseStyle(sel, diff, oBreak, iFull) {
+  // ritmo del set: "veloce" per trap/reggaeton/hip hop (brani da 1'30"-2'30", tagli secchi), "club" per house/techno (blend lunghi)
+  // in automatico dal genere stimato: sotto i 110 BPM reggaeton/hip hop; sopra i 130 trap, a meno che la cassa sia dritta (techno)
+  fourFloor(a) {
+    if (a._ff != null) return a._ff;
+    const w = a.wave && a.wave.low, fps = (a.wave && a.wave.fps) || 100; if (!w) return (a._ff = 0.5);
+    let hit = 0, n = 0;
+    for (let k = Math.max(a.introEnd, 0); k < Math.min(a.outroStart || a.nBeats, a.nBeats); k++) {
+      const f = Math.round((a.firstBeat + k * a.beatLen) * fps), pre = Math.round(a.beatLen * fps * 0.45);
+      if (f - pre < 0 || f + 6 >= w.length) continue;
+      let pk = 0, mn = 255; for (let i = f - 2; i <= f + 6; i++) pk = Math.max(pk, w[i]); for (let i = f - pre; i < f - 3; i++) mn = Math.min(mn, w[i]);
+      n++; if (pk - mn > 45) hit++;
+    }
+    return (a._ff = n ? hit / n : 0.5);
+  },
+  genreFast(a) { const b = a.bpm; if (b < 110) return true; if (b < 130) return false; return this.fourFloor(a) < 0.85; },
+  pace(O, I) {
+    const v = ($('#amPace') || { value: 'auto' }).value;
+    if (v === 'fast' || v === 'club') return v;
+    return this.genreFast(O.a) || this.genreFast(I.a) ? 'fast' : 'club';
+  },
+  chooseStyle(sel, diff, oBreak, iFull, ctx2) {
     if (sel && sel !== 'random' && sel !== 'auto' && fxById(sel)) return sel;
+    const fast = ctx2 && ctx2.pace === 'fast', clash = ctx2 && ctx2.keyS < 0.4 && diff <= 0.08;
     if (sel === 'auto') {
-      if (diff <= 0.08) return oBreak ? 'breakdown' : iFull ? 'xfilter' : 'bassswap';
+      if (diff <= 0.08 && !clash) return fast ? (oBreak ? 'bassswap' : 'slam') : oBreak ? 'breakdown' : iFull ? 'xfilter' : 'bassswap';
+      if (fast) return diff <= 0.2 ? 'echo' : 'silence';
       return diff <= 0.2 ? 'looproll' : 'brake';
     }
     // Set memory: 7 volte su 10 usa uno degli switch che fai tu a mano con BPM simili
-    const mine = SetMemory.pick(diff, this.lastStyle); if (mine && Settings.fxEnabled(mine) && Math.random() < 0.7) return mine;
-    const pool = (diff <= 0.08 ? RANDOM_POOLS.near : diff <= 0.2 ? RANDOM_POOLS.mid : RANDOM_POOLS.far).filter(x => x !== this.lastStyle && (x !== 'vocalswap' || Stems.ok) && Settings.fxEnabled(x));
+    const mine = SetMemory.pick(diff, this.lastStyle); if (mine && Settings.fxEnabled(mine) && Math.random() < 0.7 && !(clash && !CUT_STYLES.includes(mine))) return mine;
+    const P = fast ? FAST_POOLS : RANDOM_POOLS;
+    // tonalità che si scontrano: niente blend lunghi (due armonie insieme suonano male), meglio tagli ed effetti
+    const pool = (diff <= 0.08 ? P.near : diff <= 0.2 ? P.mid : P.far).filter(x => x !== this.lastStyle && (x !== 'vocalswap' || Stems.ok) && Settings.fxEnabled(x) && (!clash || CUT_STYLES.includes(x)));
     if (!pool.length) { const any = FX.filter(f => Settings.fxEnabled(f.id) && (f.id !== 'vocalswap' || Stems.ok)).map(f => f.id); if (any.length) return any[Math.floor(Math.random() * any.length)]; }
     return pool[Math.floor(Math.random() * pool.length)];
   },
@@ -1208,19 +1250,20 @@ const Automix = {
     const oBpm = a.bpm * O.rate;
     const kr = compat({ bpm: b.bpm, key: a.key, energy: a.energy }, { bpm: b.bpm, key: b.key, energy: b.energy }).key;
     const iFull = (b.introEnd - b.mixIn) < 8;
+    const pace = this.pace(O, I), sctx = { pace, keyS: kr.s };
     const base = a.phraseOffset % 16;
     const ceil16 = (k) => base + Math.ceil((k - base) / 16) * 16, floor16 = (k) => base + Math.floor((k - base) / 16) * 16;
     const endBeat = a.lastSoundBeat;
     // per sapere quanta "rincorsa" serve si sceglie lo stile su una stima, poi si conferma sul punto scelto
-    let style = this.chooseStyle(sel, diff, false, iFull);
+    let style = this.chooseStyle(sel, diff, false, iFull, sctx);
     const fxInfo = () => fxById(style);
     const leadBeats = () => { const f = fxInfo(); if (f.kind === 'blend') return diff < 0.005 ? 0 : 16; if (style === 'looproll') return diff <= 0.2 && diff >= 0.005 ? 8 : 0; return f.beats + 4; };
-    let L = fxInfo().kind === 'blend' ? this.L : 0;
+    let L = fxInfo().kind === 'blend' ? (pace === 'fast' ? Math.min(this.L, 16) : this.L) : 0;
     let minStart = curBeat + leadBeats() + 4;
     if (mode !== 'now') {
       // il brano deve farsi sentire: dopo il drop (almeno 8 battute oltre l'intro), almeno 64 beat da quando è entrato e almeno 1'20"
       const from = O._amFrom != null ? O._amFrom : 0;
-      const floor = Math.max(a.introEnd + 32, from + 64, Math.ceil(80 / a.beatLen));
+      const floor = pace === 'club' ? Math.max(a.introEnd + 64, from + 128, Math.ceil(150 / a.beatLen)) : Math.max(a.introEnd + 32, from + 64, Math.ceil(80 / a.beatLen));
       const cap = Math.max(curBeat + leadBeats() + 4, Math.min(a.nBeats * 0.8, a.lastSoundBeat - 32));
       minStart = Math.max(minStart, Math.min(floor, cap));
     }
@@ -1257,9 +1300,14 @@ const Automix = {
         else { m = Math.max(latest, ceil16(minStart)); where = 'fine brano'; }
       }
       if (m < minStart) m = ceil16(minStart);
+      // set veloce: un brano non resta in onda oltre ~2'30" (come nei set trap/reggaeton): si esce a fine frase
+      if (pace === 'fast') {
+        const from = O._amFrom != null ? O._amFrom : 0, capB = from + Math.ceil(150 / a.beatLen) * 1;
+        if (m > capB && ceil16(minStart) <= capB) { m = Math.max(ceil16(minStart), floor16(capB)); where = 'fine frase · set veloce'; }
+      }
     }
     const oBreak = a.lowBeats ? a.lowBeats[Math.min(a.nBeats - 1, m)] < 120 : false;
-    if (sel === 'auto') style = this.chooseStyle(sel, diff, oBreak, iFull);
+    if (sel === 'auto') style = this.chooseStyle(sel, diff, oBreak, iFull, sctx);
     const f = fxInfo();
     if (f.kind === 'blend' && L && m + L > endBeat) L = Math.max(8, Math.floor((endBeat - m) / 4) * 4);
     // ingresso: il drop del nuovo cade alla fine della transizione, al suo BPM originale
@@ -1284,7 +1332,7 @@ const Automix = {
       if (mode !== 'now') where = (where || '') + ' · intro fusa';
     }
     return { m, L, R, E: f.kind === 'fx' ? f.beats : 0,
-      inBeat, rO, mult: t.mult, oBpm, iBpm: b.bpm, diff, style, kind: f.kind, where, keyLabel: kr.label, mode, sel, ib };
+      inBeat, rO, mult: t.mult, oBpm, iBpm: b.bpm, diff, style, kind: f.kind, where, keyLabel: kr.label, mode, sel, ib, pace };
   },
   mixNow() {
     if (!this.on) { toast('Avvia prima l\'Automix'); return; }
@@ -1523,6 +1571,22 @@ const Automix = {
         co.autoHP.frequency.setValueAtTime(10, tPrep); co.autoHP.frequency.exponentialRampToValueAtTime(2500, tStart);
         cutO(tStart, bd); preIn(tStart); break;
       }
+      case 'slam': {
+        // taglio secco sul primo beat della frase: il nuovo parte già pieno sul drop, un filo di riverbero fa da colla
+        tStart = tPrep;
+        co.revSend.gain.setValueAtTime(0, Math.max(now, tStart - bd)); co.revSend.gain.linearRampToValueAtTime(0.5, tStart);
+        cutO(tStart, 0.012); co.revSend.gain.setValueAtTime(0.5, tStart); co.revSend.gain.linearRampToValueAtTime(0, tStart + 0.04);
+        playI(tStart, p.inBeat); ci.autoGain.gain.setValueAtTime(1, tStart); bassIn(tStart);
+        tail = 3; break;
+      }
+      case 'silence': {
+        // pausa prima del drop: il vecchio si chiude col passa-basso nel primo beat, poi un beat di silenzio, poi il drop
+        tStart = tPrep + p.E * bd;
+        co.autoLP.frequency.setValueAtTime(20000, tPrep); co.autoLP.frequency.exponentialRampToValueAtTime(350, tPrep + bd * 0.9);
+        co.autoGain.gain.setValueAtTime(1, tPrep); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tPrep, bd * 0.95);
+        playI(tStart, p.inBeat); ci.autoGain.gain.setValueAtTime(1, tStart); bassIn(tStart);
+        break;
+      }
       case 'reverb': default: {
         tStart = tPrep + p.E * bd;
         co.revSend.gain.setValueAtTime(0, tPrep); co.revSend.gain.linearRampToValueAtTime(1, tStart);
@@ -1553,7 +1617,7 @@ const Automix = {
     this.status();
   },
   finish() {
-    const tr = this.trans, { O, I } = tr; this.trans = null;
+    const tr = this.trans, { O, I } = tr; this.trans = null; this.lastOut = O.track;
     // il brano uscito torna subito al suo BPM originale (con echo e reverb dopo la coda)
     this.lead = I;
     if (this._stemsRestore) { const [a, b] = this._stemsRestore; this._stemsRestore = null; b.setStems(1, 1); setTimeout(() => a.setStems(1, 1), 1500); }
@@ -1588,7 +1652,7 @@ const Automix = {
         h += row('Prossimo', nt && nt.title, `${p.iBpm.toFixed(0)} BPM · ${p.keyLabel}`);
         h += `<div class="am-chips"><span class="chip strong">${fmtDur(Math.max(0, left))}</span><span class="chip">${STYLE_NAMES[p.style]}</span><span class="chip">${p.where.split(' (')[0]}</span></div>`;
         h += `<div class="am-entry"><span class="am-lbl">Ingresso</span><div class="seg mini">${Object.entries(ENTRY_NAMES).map(([k, v]) => `<button data-ent="${k}" class="${k === ent ? 'on' : ''}">${v}</button>`).join('')}</div></div>`;
-      } else h += `<div class="am-msg">${$('#amAuto').checked ? 'Nessun altro brano: resta questo fino alla fine.' : 'Coda vuota.'}</div>`;
+      } else h += `<div class="am-msg">${$('#amAuto').checked ? 'Nessun altro brano: resta questo fino alla fine.' : 'Automix parziale: carica tu il prossimo brano.'}</div>`;
     }
     if (el._h !== h) { el._h = h; el.innerHTML = h; }
   }
@@ -2594,6 +2658,7 @@ function init() {
   fxGrid.onclick = (e) => { const b = e.target.closest('[data-fx]'); if (!b) return; Automix.fxChoice = b.dataset.fx; $$('.fxcard').forEach(x => x.classList.toggle('on', x === b)); };
   $('#fxGo').onclick = () => Automix.fxSwitch(Automix.fxChoice);
   $('#fxUse').onclick = () => { $('#amSwitch').value = Automix.fxChoice; $('#amSwitch').onchange(); toast('Automix: userà sempre "' + STYLE_NAMES[Automix.fxChoice] + '" finché non rimetti Casuale'); };
+  { const ck = $('#amAuto'), lb = $('#amAutoLbl'); ck.onchange = () => { lb.textContent = ck.checked ? 'completo' : 'parziale'; if (Automix.on && !Automix.plan && !Automix.trans) Automix.prepareNext(); }; }
   $('#amSwitch').innerHTML = '<option value="random">Casuale</option><option value="auto">Scelto dall\'Automix</option>' + FX.map(f => `<option value="${f.id}">${f.name}</option>`).join('');
   $('#amSwitch').onchange = () => { if (Automix.on && Automix.plan && Automix.lead && !Automix.trans) Automix.plan = Automix.makePlan(Automix.lead, Automix.lead.other, Automix.plan.mode); Automix.status(); };
   // viste

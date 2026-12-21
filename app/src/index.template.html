@@ -95,14 +95,16 @@
         <div class="grid2">
           <span class="hint">Durata</span>
           <select id="amLen"><option value="16">4 battute</option><option value="32" selected>8 battute</option><option value="64">16 battute</option></select>
+          <span class="hint">Ritmo</span>
+          <select id="amPace" title="Veloce: brani da 1'30&quot;–2'30&quot; e tagli secchi come nei set trap e reggaeton. Club: blend lunghi come in house e techno. Auto: lo sceglie dal genere"><option value="auto" selected>Auto</option><option value="fast">Veloce</option><option value="club">Club</option></select>
           <span class="hint">Uscita</span>
           <select id="amPoint"><option value="smart" selected>Automatica</option><option value="break">Break senza bassi</option><option value="chorus">Fine ritornello</option><option value="outro">Outro</option></select>
           <span class="hint">Energia</span>
           <select id="amEnergy"><option value="keep">Mantieni</option><option value="up">Sali</option><option value="down">Scendi</option><option value="wave">Onde</option></select>
           <span class="hint">Switch</span>
           <select id="amSwitch"></select>
-          <span class="hint">Continua</span>
-          <label class="toggle" title="Quando la coda finisce sceglie da solo brani con BPM simile"><input type="checkbox" id="amAuto" checked><span class="sw"></span>da solo</label>
+          <span class="hint">Modalità</span>
+          <label class="toggle" title="Completo: dopo ogni transizione carica da solo sul deck libero un brano compatibile (prima la coda, poi BPM simile) e continua finché non lo spegni. Parziale: fa solo le transizioni, il prossimo brano lo carichi tu"><input type="checkbox" id="amAuto" checked><span class="sw"></span><span id="amAutoLbl">completo</span></label>
           <span class="hint">Il tuo stile</span>
           <label class="toggle" title="Set memory: guarda come mixi a mano e usa più spesso i tuoi switch"><input type="checkbox" id="amLearn" checked><span class="sw"></span><span id="amLearnInfo" class="learninfo">mixa a mano: imparo da te</span></label>
         </div>

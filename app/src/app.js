@@ -943,7 +943,7 @@ const Playlists = {
     if (!ordered) rest = AM.orderByCompat(rest, cur.a ? cur : null);
     AM.queueSource = `Playlist "${p.name}" · ${ordered ? 'in ordine' : 'ordinata per BPM e tonalità'}`;
     AM.queue = rest; AM.renderQueue(); showTab('automix');
-    const how = ordered ? 'in ordine' : 'per compatibilità';
+    const how = ordered && !/per compatibilità/.test(p.name) ? 'in ordine' : 'per compatibilità';
     if (!AM.on) {
       const first = AM.queue.shift(); AM.renderQueue();
       await AM.start(first);

@@ -5,13 +5,20 @@ let signup = params.has('signup');
 const next = params.get('next');       // es. /collega?code=...
 
 function authMode() {
-  $('#authTitle').textContent = signup ? 'Crea il tuo account' : 'Accedi';
-  $('#authSub').textContent = signup ? 'Prova Pro gratis per 30 giorni, senza carta.' : 'Bentornato.';
-  $('#authBtn').textContent = signup ? 'Crea account' : 'Accedi';
+  $('#authTitle').textContent = signup ? 'Entra in MixMafia' : 'Bentornato';
+  $('#authSub').textContent = signup ? 'Crea l\'account in un minuto e prova Pro gratis per 30 giorni.' : 'Accedi per riprendere da dove avevi lasciato.';
+  $('#authBtn').textContent = signup ? 'Crea account e inizia la prova' : 'Accedi';
+  $('#googleTxt').textContent = signup ? 'Iscriviti con Google' : 'Continua con Google';
   $('#pw').autocomplete = signup ? 'new-password' : 'current-password';
-  $('#switch').textContent = signup ? 'Hai già un account? Accedi' : 'Non hai un account? Iscriviti e prova Pro 30 giorni';
+  $('#forgot').classList.toggle('hidden', signup);
+  $('#authPerks').classList.toggle('hidden', !signup);
+  $('#switch').textContent = signup ? 'Hai già un account? Accedi' : 'Non hai un account? Iscriviti gratis';
+  document.querySelectorAll('.auth-tabs [data-mode]').forEach((b) => b.setAttribute('aria-selected', String((b.dataset.mode === 'signup') === signup)));
+  $('.auth-tabs').dataset.on = signup ? 'signup' : 'login';
+  msg($('#authMsg'), '');
 }
 $('#switch').onclick = (e) => { e.preventDefault(); signup = !signup; authMode(); };
+document.querySelectorAll('.auth-tabs [data-mode]').forEach((b) => { b.onclick = () => { signup = b.dataset.mode === 'signup'; authMode(); }; });
 const redirectTo = location.origin + '/account' + (next ? '?next=' + encodeURIComponent(next) : '');
 
 $('#authForm').onsubmit = async (e) => {
@@ -32,7 +39,10 @@ $('#authForm').onsubmit = async (e) => {
     msg($('#authMsg'), /invalid login/i.test(err.message) ? 'Email o password non corretti.' : err.message, true);
   } finally { $('#authBtn').disabled = false; }
 };
-$('#google').onclick = () => sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
+$('#google').onclick = async () => {
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
+  if (error) msg($('#authMsg'), /provider is not enabled|Unsupported provider/i.test(error.message) ? 'L\'accesso con Google sarà attivo a breve. Per ora usa l\'email.' : error.message, true);
+};
 $('#forgot').onclick = async (e) => {
   e.preventDefault();
   const email = $('#email').value.trim();

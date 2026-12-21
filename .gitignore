@@ -7,6 +7,8 @@ out
 keys/
 *.wav
 app/electron/index.html
+app/electron/voice-net.js
+app/electron/parts-net.js
 
 # screenshot e script di debug dei test
 app/test/*.png

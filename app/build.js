@@ -7,6 +7,9 @@ const PUBKEY=API?fs.readFileSync(path.join(__dirname,'license-public.json'),'utf
 const LICENSE=r('license.js').replace("/*__MM_API__*/''",()=>JSON.stringify(API)).replace("/*__MM_SITE__*/''",()=>JSON.stringify(SITE)).replace('/*__MM_PUBKEY__*/null',()=>PUBKEY.trim());
 // Richieste del pubblico via QR (src/requests.js + libreria QR in src/vendor): stesso server delle licenze
 const REQUESTS=r('vendor/qrcode.js')+'\n'+r('requests.js').replace("/*__MM_REQ_API__*/''",()=>JSON.stringify(API?API.replace(/\/api\/?$/,'/requests'):''));
+// Aspetto: ultimo foglio di stile, con carattere e immagine della libreria vuota dentro al file (l'app è un solo HTML)
+const b64=f=>fs.readFileSync(path.join(__dirname,'src','look',f)).toString('base64');
+const LOOK=r('look/look.css').replace('__FONT__',()=>'data:font/woff2;base64,'+b64('archivo-app.woff2')).replace('__VINYL__',()=>'data:image/webp;base64,'+b64('vinile.webp'));
 const I={
  back:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6c8 0 7 11 14 11h4"/><path d="m18 14 3 3-3 3"/></svg>',
  brake:'<svg viewBox="0 0 28 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6c8 0 6 13 18 13"/></svg>',
@@ -31,4 +34,5 @@ const deck=id=>`<div class="deck" id="deck${id}">
 let h=r('index.template.html').replace('/*__CSS__*/',()=>r('style.css')+'\n'+r('requests.css')+'\n'+r('link.css')+'\n'+r('hands.css')).replace('<!--__DECK_A__-->',deck('A')).replace('<!--__DECK_B__-->',deck('B'))
  .replace('/*__STEMS__*/',()=>r('stems-worker.js').replace(/<\/script/g,'<\\/script')).replace('/*__ANALYSIS__*/',()=>r('analysis.js').replace(/<\/script/g,'<\\/script')).replace('/*__APP__*/',()=>r('app.js').replace('/*__LICENSE__*/',()=>LICENSE).replace('/*__MIDI__*/',()=>r('midi-presets.js')+'\n'+r('midi.js')+'\n'+r('hands.js')+'\n'+REQUESTS+'\n'+r('avatars.js')+'\n'+r('link.js')+'\n'+r('remote.js')+'\n'+r('b2b.js')).replace(/<\/script/g,'<\\/script'));
 fs.mkdirSync(path.join(__dirname,'dist'),{recursive:true});
+h=h.replace('</style>',()=>LOOK+'\n</style>'); // l'aspetto va sempre per ultimo
 fs.writeFileSync(path.join(__dirname,'dist','index.html'),h); console.log('dist/index.html',h.length);

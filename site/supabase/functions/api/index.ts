@@ -185,9 +185,11 @@ function ensureStripe() {
 async function licenseFor(user: { id: string; email?: string }) {
   const info = planFromProfile(await getProfile(user.id));
   const now = Math.floor(Date.now() / 1000);
-  const license = await signLicense({ v: 1, sub: user.id, plan: info.plan, status: info.status, trial: info.trial, until: info.until, iat: now, exp: now + LICENSE_TTL });
+  const p = await getProfile(user.id);
+  const name = p.dj_name || null, avatar = p.avatar || null;
+  const license = await signLicense({ v: 1, sub: user.id, plan: info.plan, status: info.status, trial: info.trial, until: info.until, name, iat: now, exp: now + LICENSE_TTL });
   const admin = ((await settings()).admin_user_ids || '').split(',').map((x) => x.trim()).includes(user.id);
-  return { ...info, email: user.email, license, ...(admin ? { admin: true } : {}) };
+  return { ...info, email: user.email, name, avatar, license, ...(admin ? { admin: true } : {}) };
 }
 // Buono attivo → sospende gli addebiti dell'abbonamento (pause_collection) fino alla fine del buono; buono tolto → riprende.
 async function syncInvitePause(userId: string) {
@@ -346,6 +348,23 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
   async license(req) {
     const user = (await userFromDevice(req)) || (await userFromSession(req));
     if (!user) return json({ error: 'Dispositivo non collegato' }, 401);
+    return json(await licenseFor(user));
+  },
+
+  // Profilo DJ (nome e foto mostrati nella jam B2B): foto = JPEG piccolo come data URL, già ridimensionato dal sito.
+  async profile(req, b) {
+    const user = await userFromSession(req);
+    if (!user) return json({ error: 'Accesso richiesto' }, 401);
+    const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if ('name' in b) row.dj_name = String(b.name || '').replace(/\s+/g, ' ').trim().slice(0, 40) || null;
+    if ('avatar' in b) {
+      const a = b.avatar ? String(b.avatar) : null;
+      if (a && (!a.startsWith('data:image/jpeg;base64,') || a.length > 60000)) return json({ error: 'Foto non valida o troppo grande' }, 400);
+      row.avatar = a;
+    }
+    await getProfile(user.id);
+    const { error } = await db.from('mm_profiles').update(row).eq('id', user.id);
+    if (error) throw error;
     return json(await licenseFor(user));
   },
 

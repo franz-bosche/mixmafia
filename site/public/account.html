@@ -55,6 +55,15 @@
       <p class="small hidden" id="adminLink" style="margin-top:10px"><a href="/admin">Pannello admin: codici invito e utenti</a></p>
     </div>
     <div class="card" style="margin-top:18px">
+      <h3>Profilo DJ</h3>
+      <p class="small">Nome e foto che vedono gli altri DJ quando fate una jam insieme.</p>
+      <form id="djForm" class="dj-row">
+        <label class="dj-av" title="Cambia foto"><img id="djAv" alt=""><span id="djAvPh">+</span><input id="djFile" type="file" accept="image/*" hidden></label>
+        <div class="dj-fields"><input id="djName" maxlength="40" placeholder="Il tuo nome da DJ" autocomplete="nickname">
+          <div class="dj-btns"><button class="btn grad sm" type="submit">Salva</button><button class="btn ghost sm hidden" type="button" id="djDel">Togli foto</button></div></div>
+      </form>
+    </div>
+    <div class="card" style="margin-top:18px">
       <h3>Usa MixMafia</h3>
       <div class="dl">
         <button id="openWeb" class="btn grad">Apri MixMafia</button>

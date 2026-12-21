@@ -218,6 +218,40 @@ async function manageModal() {
   }
   await load();
 }
+// --- profilo DJ: la foto si ritaglia quadrata e si riduce a 128 px qui nel browser ---
+let djAvatar;          // undefined = non cambiata, null = tolta, stringa = nuova
+function showDj(p) {
+  if (p.name !== undefined) $('#djName').value = p.name || '';
+  const a = djAvatar !== undefined ? djAvatar : p.avatar;
+  $('#djAv').src = a || ''; $('#djAv').classList.toggle('hidden', !a); $('#djAvPh').classList.toggle('hidden', !!a); $('#djDel').classList.toggle('hidden', !a);
+}
+function shrink(file) {
+  return new Promise((ok, ko) => {
+    const img = new Image(); const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const side = Math.min(img.width, img.height);
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 128, 128);
+      URL.revokeObjectURL(url); ok(c.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => ko(new Error('Immagine non leggibile'));
+    img.src = url;
+  });
+}
+$('#djFile').onchange = async () => {
+  const f = $('#djFile').files[0]; if (!f) return;
+  try { djAvatar = await shrink(f); showDj({}); } catch (e) { msg($('#meMsg'), e.message, true); }
+};
+$('#djDel').onclick = () => { djAvatar = null; showDj({}); };
+$('#djForm').onsubmit = async (e) => {
+  e.preventDefault();
+  const b = $('#djForm button[type=submit]'); b.disabled = true;
+  try {
+    const p = await api('profile', { name: $('#djName').value, ...(djAvatar !== undefined ? { avatar: djAvatar } : {}) });
+    djAvatar = undefined; showDj(p); msg($('#meMsg'), 'Profilo DJ salvato.');
+  } catch (err) { msg($('#meMsg'), err.message, true); }
+  b.disabled = false;
+};
 $('#codeForm').onsubmit = async (e) => {
   e.preventDefault();
   const code = $('#codeIn').value.trim();
@@ -252,7 +286,7 @@ async function show() {
       p = await api('activate', { setupIntent: params.get('setup_intent') });
       history.replaceState(null, '', '/account');
     }
-    renderPlan(p);
+    renderPlan(p); showDj(p);
     if (p.admin) $('#adminLink').classList.remove('hidden');
     setTimeout(() => loadStripe().catch(() => {}), 300);   // pronto prima del clic
     if (params.has('pay') && (p.plan !== 'pro' || (p.trial && !p.hasPaymentMethod))) payModal().catch((e) => msg($('#meMsg'), e.message, true));

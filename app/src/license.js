@@ -44,13 +44,19 @@
     return { status: r.status, data: await r.json().catch(() => ({})) };
   }
 
+  // nome e foto del profilo DJ (per la jam B2B): l'app li legge da qui
+  function saveProfile(d) {
+    const set = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* spazio pieno */ } };
+    set('mm_acc_name', d?.name || ''); set('mm_acc_avatar', d?.avatar || '');
+  }
+
   async function refresh() {
     const dev = localStorage.getItem(K.dev);
     if (!dev) return apply();
     try {
       const { status, data } = await call('license', null, dev);
-      if (status === 401) { localStorage.removeItem(K.dev); localStorage.removeItem(K.lic); }
-      else if (data.license) localStorage.setItem(K.lic, data.license);
+      if (status === 401) { localStorage.removeItem(K.dev); localStorage.removeItem(K.lic); saveProfile(null); }
+      else if (data.license) { localStorage.setItem(K.lic, data.license); saveProfile(data); }
       localStorage.setItem(K.seen, String(Date.now()));
     } catch { /* offline: resta valida la licenza salvata finché non scade */ }
     return apply();
@@ -138,6 +144,7 @@
       if (status === 401) { const m = 'Questo computer non è più collegato: premi "Accedi" in alto.'; return { ok: false, needLink: true, message: m, error: m }; }
       if (!data.license) { const m = data.error || 'Codice non valido'; return { ok: false, message: m, error: m }; }
       localStorage.setItem(K.lic, data.license);
+      saveProfile(data);
       await apply();
       const until = data.inviteUntil || undefined;
       const message = 'Codice attivato: MixMafia Pro ' + (until ? 'fino al ' + new Date(until * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' }) : 'senza scadenza');

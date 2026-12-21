@@ -50,7 +50,7 @@ $('#forgot').onclick = async (e) => {
   await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + '/account' });
   msg($('#authMsg'), 'Se l\'email è registrata riceverai un link per scegliere una nuova password.');
 };
-$('#logout').onclick = async () => { await sb.auth.signOut(); localStorage.removeItem('mm_device'); location.href = '/'; };
+$('#logout').onclick = async () => { await sb.auth.signOut(); localStorage.removeItem('mm_device'); localStorage.removeItem('mm_acc_name'); localStorage.removeItem('mm_acc_avatar'); location.href = '/'; };
 
 const fmt = (t) => new Date(t * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
 // "senza scadenza" oppure "per 3 mesi, fino al 21 marzo 2027"

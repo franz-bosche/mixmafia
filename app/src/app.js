@@ -500,7 +500,7 @@ async function addFiles(files, opt = {}) {
     const meta = await DB.get('meta', t.key);
     if (meta) { t.bpmMult = meta.bpmMult || 1; t.hot = meta.hot || null; t.cue = meta.cue != null ? meta.cue : null; t.grid = meta.grid || null; }
     const cached = await DB.get('ana', t.key);
-    if (cached && cached.version === 5 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); }
+    if (cached && cached.version === 6 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); }
     else Analyzer.enqueue(t);
   }
   updateCounts();

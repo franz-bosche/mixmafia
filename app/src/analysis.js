@@ -65,9 +65,13 @@ var DJAnalysis = (function () {
     return { y, sr: sr / D };
   }
 
-  // ---------- Profili tonalità (Krumhansl-Kessler) ----------
-  const MAJ = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-  const MIN = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
+  // ---------- Profili tonalità ----------
+  // Peso di ogni grado rispetto alla tonica nella musica elettronica e urban (profili "bgate" di Faraldo et al.).
+  // Quelli classici di Krumhansl (musica colta) confondevano spesso la tonica con la quinta o la relativa.
+  const MAJ = [1, 0, 0.42, 0, 0.53, 0.37, 0, 0.77, 0, 0.38, 0.21, 0.30];
+  const MIN = [1, 0, 0.36, 0.39, 0, 0.38, 0, 0.74, 0.27, 0, 0.42, 0.23];
+  // quasi tutta la trap, il reggaeton e la house sono in minore: a parità di punteggio si sceglie quello
+  const MINOR_BIAS = 0.08;
   const NOTE = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
   function camelotOf(pc, minor) {
@@ -84,37 +88,50 @@ var DJAnalysis = (function () {
     return n / Math.sqrt(da * db + 1e-12);
   }
 
+  // 1) picchi dello spettro che escono dal rumore della batteria, con frequenza interpolata
+  // 2) accordatura del brano (molti edit e brani velocizzati non sono a 440 Hz): la scala si sposta di conseguenza
+  // 3) ogni picco vale per la sua nota e, meno, per le note di cui può essere armonica
   function detectKey(y, sr) {
-    const N = 4096, hop = 4096, t = fftTables(N);
-    const re = new Float64Array(N), im = new Float64Array(N);
-    const chroma = new Float64Array(12);
-    const kMin = Math.ceil(55 * N / sr), kMax = Math.min(N / 2 - 1, Math.floor(1760 * N / sr));
-    const binPc = new Int8Array(N / 2), binW = new Float32Array(N / 2);
-    for (let k = kMin; k <= kMax; k++) {
-      const f = k * sr / N, midi = 69 + 12 * Math.log2(f / 440), r = Math.round(midi), dev = Math.abs(midi - r);
-      binPc[k] = ((r % 12) + 12) % 12; binW[k] = Math.max(0, 1 - 2 * dev);
-    }
-    const mag = new Float64Array(N / 2);
+    const N = 8192, hop = N / 2, t = fftTables(N), re = new Float64Array(N), im = new Float64Array(N), mag = new Float64Array(N / 2);
+    const kMin = Math.ceil(55 * N / sr), kMax = Math.min(N / 2 - 14, Math.floor(1800 * N / sr)), W = 12;
+    const frames = [], sum = new Float64Array(N / 2 + 1); let tx = 0, ty = 0;
     for (let start = 0; start + N <= y.length; start += hop) {
       for (let i = 0; i < N; i++) { re[i] = y[start + i] * t.win[i]; im[i] = 0; }
       fft(re, im);
-      let tot = 0;
-      for (let k = kMin - 1; k <= kMax + 1; k++) { mag[k] = Math.sqrt(re[k] * re[k] + im[k] * im[k]); tot += mag[k]; }
-      if (tot < 1e-3) continue;
-      const fr = new Float64Array(12);
+      let mx = 0;
+      for (let k = kMin - W - 1 > 0 ? kMin - W - 1 : 0; k <= kMax + W; k++) { mag[k] = Math.sqrt(re[k] * re[k] + im[k] * im[k]); sum[k + 1] = sum[k] + mag[k]; if (k >= kMin && k <= kMax && mag[k] > mx) mx = mag[k]; }
+      if (mx < 1e-2) continue;
+      const pk = [];
       for (let k = kMin; k <= kMax; k++) {
-        // solo picchi spettrali: riduce il rumore di batteria
-        if (mag[k] > mag[k - 1] && mag[k] >= mag[k + 1]) fr[binPc[k]] += Math.sqrt(mag[k]) * binW[k];
+        const m = mag[k]; if (!(m > mag[k - 1] && m >= mag[k + 1] && m > mx * 0.003)) continue;
+        const lo = Math.max(kMin, k - W), hi = Math.min(kMax, k + W);
+        const floor = (sum[hi + 1] - sum[lo] - (sum[k + 3] - sum[k - 2])) / Math.max(1, hi - lo - 4);
+        if (m < 2.5 * floor) continue;
+        const a = Math.log(mag[k - 1] + 1e-9), b = Math.log(m + 1e-9), c = Math.log(mag[k + 1] + 1e-9);
+        const hz = (k + Math.max(-0.5, Math.min(0.5, (a - c) / (2 * (a - 2 * b + c) || 1)))) * sr / N;
+        const midi = 69 + 12 * Math.log2(hz / 440), w = Math.pow(m / mx, 0.25);
+        pk.push(midi, w);
+        if (hz > 150) { tx += w * Math.cos(2 * Math.PI * midi); ty += w * Math.sin(2 * Math.PI * midi); }
+      }
+      if (pk.length) frames.push(pk);
+    }
+    const tune = Math.atan2(ty, tx) / (2 * Math.PI);          // in semitoni, fra -0,5 e +0,5
+    const HARM = [[0, 1], [12, 0.5], [19.02, 0.25]], chroma = new Float64Array(12), fr = new Float64Array(12);
+    for (const pk of frames) {
+      fr.fill(0);
+      for (let i = 0; i < pk.length; i += 2) for (const [st, g] of HARM) {
+        const x = pk[i] - tune - st, r = Math.round(x), dev = Math.abs(x - r); if (dev > 0.35) continue;
+        const c = Math.cos(Math.PI * dev); fr[((r % 12) + 12) % 12] += pk[i + 1] * g * c * c;
       }
       let mx = 0; for (let i = 0; i < 12; i++) mx = Math.max(mx, fr[i]);
       if (mx > 0) for (let i = 0; i < 12; i++) chroma[i] += fr[i] / mx;
     }
-    let best = { score: -2, pc: 0, minor: false }, scores = [];
+    let best = { score: -2, pc: 0, minor: false }; const scores = [];
     for (let pc = 0; pc < 12; pc++) {
       for (const minor of [false, true]) {
         const prof = minor ? MIN : MAJ, rot = new Array(12);
         for (let i = 0; i < 12; i++) rot[(i + pc) % 12] = prof[i];
-        const s = corr(chroma, rot);
+        const s = corr(chroma, rot) + (minor ? MINOR_BIAS : 0);
         scores.push(s);
         if (s > best.score) best = { score: s, pc, minor };
       }
@@ -124,7 +141,8 @@ var DJAnalysis = (function () {
     return {
       pc: best.pc, minor: best.minor, name: keyName(best.pc, best.minor),
       camelot: cam.num + cam.letter, camelotNum: cam.num, camelotLetter: cam.letter,
-      confidence: Math.max(0, Math.min(1, (scores[0] - scores[1]) * 8)),
+      // tarata sulle prove: 0,42 = una volta su due è quella giusta o una vicina, 0,82 = quattro su cinque giuste
+      confidence: Math.min(0.82, 0.42 + 4 * (scores[0] - scores[1])), tuning: Math.round(tune * 100),
       chroma: Array.from(chroma)
     };
   }
@@ -492,7 +510,7 @@ var DJAnalysis = (function () {
     const key = detectKey(y, sr);
 
     return {
-      version: 5, duration, bpm, beatLen, firstBeat, nBeats, barOffset: bar, phraseOffset: phrase, beatTimes,
+      version: 6, duration, bpm, beatLen, firstBeat, nBeats, barOffset: bar, phraseOffset: phrase, beatTimes,
       tempoConfidence, key, energy, loudDb,
       introEnd, outroStart, mixIn, firstSoundBeat: firstSound, lastSoundBeat: lastSound,
       lowBeats: (function () { const srt = Float32Array.from(bLow).sort(); const ref = srt[Math.floor(srt.length * 0.9)] || 1; const o8 = new Uint8Array(nBeats); for (let k = 0; k < nBeats; k++) o8[k] = Math.min(255, Math.round(200 * bLow[k] / ref)); return o8; })(),
@@ -501,7 +519,7 @@ var DJAnalysis = (function () {
     };
   }
 
-  return { analyze, camelotOf, keyName, NOTE, fft, decimate };
+  return { analyze, detectKey, camelotOf, keyName, NOTE, fft, decimate };
 })();
 
 if (typeof module !== 'undefined') module.exports = DJAnalysis;

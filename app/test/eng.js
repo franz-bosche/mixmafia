@@ -1,0 +1,14 @@
+const puppeteer=require('puppeteer-core');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));const {execSync}=require('child_process');
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',userDataDir:'/tmp/mme'+Date.now(),args:['--no-sandbox']});
+const p=await b.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>{if(m.type()==='warning'||m.type()==='error')console.log('C',m.text())});
+await p.goto('file://'+path.resolve('dist/index.html'));
+await (await p.$('#fileInput')).uploadFile(...[0,1].map(i=>path.resolve(`test/t${i}.wav`)));
+await p.waitForFunction(()=>__dj.lib.tracks.length===2&&__dj.lib.tracks.every(t=>t.a),{timeout:90000});
+const bpms=await p.evaluate(()=>__dj.lib.tracks.map(t=>[t.name,t.a.bpm,t.a.firstBeat]));console.log('bpms',JSON.stringify(bpms));
+const bp={};for(const [n,v] of bpms)bp[n]=v;
+console.log(execSync(`python3 /home/claude/scripts/mkengine.py ${bp['t0.wav']*1.004} ${bp['t1.wav']*1.2}`).toString().trim());
+await (await p.$('#rbInput')).uploadFile('/tmp/eng/m.db');
+await sleep(2500);
+await p.evaluate(()=>__dj.decks.A.load(__dj.lib.tracks.find(t=>t.name==='t0.wav'),{force:true}));await sleep(800);
+console.log(await p.evaluate(()=>{const t0=__dj.lib.tracks.find(t=>t.name==='t0.wav'),t1=__dj.lib.tracks.find(t=>t.name==='t1.wav'),A=__dj.decks.A;return JSON.stringify({pl:__dj.Playlists.list.map(p=>[p.name,p.src,p.keys]),t0:[t0.title,t0.artist,t0.hot,t0.cue,t0.grid],t1:[t1.hot,t1.cue,t1.grid],deckA:{bpm:A.a.bpm,first:A.a.firstBeat,imp:A.a.imported,cue:A.cue,pos:A.pausedPos},t1grid:t1.grid&&Math.abs(t1.grid.bpm/t1.a.bpm-1),toast:[...document.querySelectorAll('.toast')].map(x=>x.textContent).join('|')})}));
+console.log('ERRS',errs);await b.close();})();

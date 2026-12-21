@@ -293,6 +293,7 @@ class Deck {
       this.a = t.a ? gridView(t) : null;
       this.pausedPos = this.a ? Math.max(0, this.posOfBeat(this.a.mixIn)) : 0;
       if (this.pausedPos > 2) this.pausedPos = 0;
+      if (t.cue != null && t.cue < buf.duration) this.pausedPos = t.cue;
       this.cue = this.pausedPos; this.hot = (t.hot || [null, null, null, null]).slice(); this.loop = null;
       this.ch.resetAuto();
       this.setRate(1);
@@ -433,8 +434,13 @@ function drawCol(g, x, H, l, m, h, w, pal, played) {
   g.globalAlpha = 1;
 }
 // vista della griglia con eventuale ×2/÷2 scelto dall'utente
+// griglia importata (rekordbox/Engine): si usa solo se concorda con l'analisi (±3%), allineata al primo beat trovato
+function baseGrid(t) {
+  const a = t.a, g = t.grid; if (!a || !g || !(g.bpm > 0) || Math.abs(g.bpm / a.bpm - 1) > 0.03) return a;
+  const bl = 60 / g.bpm; return Object.assign({}, a, { bpm: g.bpm, beatLen: bl, firstBeat: g.first + Math.round((a.firstBeat - g.first) / bl) * bl, imported: true });
+}
 function gridView(t) {
-  const a = t.a, f = t.bpmMult || 1;
+  const a = baseGrid(t), f = t.bpmMult || 1;
   if (f === 1) return a;
   const sc = (k) => f > 1 ? k * 2 : Math.floor(k / 2);
   return Object.assign({}, a, {
@@ -477,7 +483,7 @@ async function addFiles(files, opt = {}) {
   for (const t of added) {
     readTags(t.file).then(tags => { if (tags.title) t.title = tags.title; if (tags.artist) t.artist = tags.artist; renderRow(t); });
     const meta = await DB.get('meta', t.key);
-    if (meta) { t.bpmMult = meta.bpmMult || 1; t.hot = meta.hot || null; }
+    if (meta) { t.bpmMult = meta.bpmMult || 1; t.hot = meta.hot || null; t.cue = meta.cue != null ? meta.cue : null; t.grid = meta.grid || null; }
     const cached = await DB.get('ana', t.key);
     if (cached && cached.version === 4 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); }
     else Analyzer.enqueue(t);
@@ -570,7 +576,7 @@ const Rekordbox = {
     if (doc.querySelector('parsererror') || !doc.querySelector('DJ_PLAYLISTS')) { toast('Questo non sembra un file XML di rekordbox'); return null; }
     const fname = (loc) => { try { return decodeURIComponent((loc || '').split('/').pop()).toLowerCase(); } catch (e) { return (loc || '').split('/').pop().toLowerCase(); } };
     const byName = new Map(); for (const t of lib.tracks) byName.set(t.name.toLowerCase(), t);
-    const rbTracks = new Map(); let matched = 0, cues = 0;
+    const rbTracks = new Map(); let matched = 0, cues = 0, mem = 0, grids = 0;
     for (const el of doc.querySelectorAll('COLLECTION > TRACK')) {
       const id = el.getAttribute('TrackID'), name = fname(el.getAttribute('Location'));
       const info = { name, title: el.getAttribute('Name') || '', artist: el.getAttribute('Artist') || '', bpm: parseFloat(el.getAttribute('AverageBpm')) || 0, key: el.getAttribute('Tonality') || '' };
@@ -583,8 +589,14 @@ const Rekordbox = {
       if (info.artist && !t.artist) t.artist = info.artist;
       // hot cue A–D di rekordbox → hot cue 1–4
       const hot = (t.hot || [null, null, null, null]).slice();
-      for (const pm of el.querySelectorAll('POSITION_MARK')) { const n = +pm.getAttribute('Num'); if (n >= 0 && n < 4 && hot[n] == null) { hot[n] = parseFloat(pm.getAttribute('Start')) || 0; cues++; } }
-      t.hot = hot; saveTrackMeta(t);
+      for (const pm of el.querySelectorAll('POSITION_MARK')) {
+        const n = +pm.getAttribute('Num'), st = parseFloat(pm.getAttribute('Start')) || 0;
+        if (n >= 0 && n < 4 && hot[n] == null) { hot[n] = st; cues++; }
+        else if (n === -1 && t.cue == null) { t.cue = st; mem++; } // primo memory cue = cue principale
+      }
+      // griglia: primo marcatore TEMPO (Inizio in secondi, Bpm)
+      const tp = el.querySelector('TEMPO'); if (tp) { const bpm = parseFloat(tp.getAttribute('Bpm')), st = parseFloat(tp.getAttribute('Inizio')); if (bpm > 0 && isFinite(st)) { t.grid = { bpm, first: st }; grids++; } }
+      t.hot = hot; saveTrackMeta(t); refreshGrid(t);
       for (const d of [decks.A, decks.B]) if (d.track === t) { d.hot = hot.slice(); updateDeckUI(d); }
       renderRow(t);
     }
@@ -608,8 +620,8 @@ const Rekordbox = {
     const root = doc.querySelector('PLAYLISTS > NODE'); if (root) walk(root, '');
     Playlists.save(); Playlists.renderSide(); updateLibHeader(); renderLibrary();
     const tot = rbTracks.size;
-    toast(`rekordbox: ${nPl} playlist, ${matched}/${tot} brani trovati in libreria, ${cues} hot cue importati`, 6000);
-    return { playlists: nPl, matched, total: tot, cues };
+    toast(`rekordbox: ${nPl} playlist, ${matched}/${tot} brani trovati in libreria, ${cues} hot cue, ${mem} cue, ${grids} griglie`, 6000);
+    return { playlists: nPl, matched, total: tot, cues, mem, grids };
   }
 };
 
@@ -637,6 +649,7 @@ const DJImport = {
       const ext = (f.name.split('.').pop() || '').toLowerCase();
       try {
         if (ext === 'crate') out.push(this.serato(f.name, new Uint8Array(await f.arrayBuffer())));
+        else if (ext === 'db' || ext === 'sqlite') out.push(await EngineDJ.importFile(f));
         else {
           const txt = await f.text();
           if (/<DJ_PLAYLISTS/i.test(txt)) { await Rekordbox.importFile(f); continue; }
@@ -645,7 +658,7 @@ const DJImport = {
           else if (ext === 'm3u' || ext === 'm3u8' || /^#EXTM3U/.test(txt)) out.push(this.m3u(f.name, txt));
           else out.push({ msg: `${f.name}: formato non riconosciuto` });
         }
-      } catch (e) { out.push({ msg: `${f.name}: non riesco a leggerlo` }); }
+      } catch (e) { console.warn(e); out.push({ msg: `${f.name}: non riesco a leggerlo${e && e.message ? " (" + e.message + ")" : ""}` }); }
     }
     Playlists.save(); Playlists.renderSide(); updateLibHeader(); renderLibrary();
     if (out.length) toast(out.map(o => o.msg).join(' · '), 7000);
@@ -698,7 +711,122 @@ const DJImport = {
     return { msg: `Serato "${name}": ${found}/${names.length} brani` };
   }
 };
-function saveTrackMeta(t) { DB.put('meta', t.key, { bpmMult: t.bpmMult || 1, hot: t.hot || null }); }
+function saveTrackMeta(t) { DB.put('meta', t.key, { bpmMult: t.bpmMult || 1, hot: t.hot || null, cue: t.cue != null ? t.cue : null, grid: t.grid || null }); }
+function refreshGrid(t) { for (const d of [decks.A, decks.B]) if (d.track === t && t.a) { d.a = gridView(t); d.renderOverview(); updateDeckUI(d); } }
+// ---------- Engine DJ (Denon): database m.db (SQLite) letto direttamente, senza librerie ----------
+// Lettore SQLite minimo in sola lettura: pagine b-tree delle tabelle, record, pagine di overflow.
+const SQLiteRO = {
+  open(buf) {
+    const b = new Uint8Array(buf), dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    if (String.fromCharCode(...b.subarray(0, 15)) !== 'SQLite format 3') throw new Error('non è un database SQLite');
+    let ps = dv.getUint16(16); if (ps === 1) ps = 65536;
+    const U = ps - b[20], dec = new TextDecoder(dv.getUint32(56) === 2 ? 'utf-16le' : dv.getUint32(56) === 3 ? 'utf-16be' : 'utf-8');
+    const db = { b, dv, ps, U, dec };
+    db.varint = (i) => SQLiteRO.vi(b, i);
+    db.payload = (i, P) => {
+      const X = U - 35; if (P <= X) return b.subarray(i, i + P);
+      const M = Math.floor((U - 12) * 32 / 255) - 23, K = M + ((P - M) % (U - 4)), loc = K <= X ? K : M;
+      const out = new Uint8Array(P); out.set(b.subarray(i, i + loc)); let got = loc, pg = dv.getUint32(i + loc);
+      while (got < P && pg) { const o = (pg - 1) * ps, n = Math.min(U - 4, P - got); out.set(b.subarray(o + 4, o + 4 + n), got); got += n; pg = dv.getUint32(o); }
+      return out;
+    };
+    db.record = (p) => {
+      const pd = new DataView(p.buffer, p.byteOffset, p.byteLength); let [hl, i] = SQLiteRO.vi(p, 0); const types = [];
+      while (i < hl) { const r = SQLiteRO.vi(p, i); types.push(r[0]); i = r[1]; }
+      let o = hl; const vals = [];
+      for (const t of types) {
+        if (t === 0) vals.push(null);
+        else if (t >= 1 && t <= 6) { const n = [0, 1, 2, 3, 4, 6, 8][t]; let v = 0; for (let k = 0; k < n; k++) v = v * 256 + p[o + k]; if (p[o] & 128) v -= 2 ** (8 * n); vals.push(v); o += n; }
+        else if (t === 7) { vals.push(pd.getFloat64(o)); o += 8; }
+        else if (t === 8 || t === 9) vals.push(t - 8);
+        else if (t >= 12 && t % 2 === 0) { const n = (t - 12) / 2; vals.push(p.slice(o, o + n)); o += n; }
+        else if (t >= 13) { const n = (t - 13) / 2; vals.push(dec.decode(p.subarray(o, o + n))); o += n; }
+      }
+      return vals;
+    };
+    db.rows = (root) => {
+      const out = [], stack = [root];
+      while (stack.length) {
+        const pg = stack.pop(), base = (pg - 1) * ps, h = base + (pg === 1 ? 100 : 0), type = b[h], n = dv.getUint16(h + 3);
+        if (type === 5) { const kids = []; for (let c = 0; c < n; c++) kids.push(dv.getUint32(base + dv.getUint16(h + 12 + c * 2))); kids.push(dv.getUint32(h + 8)); for (let k = kids.length - 1; k >= 0; k--) stack.push(kids[k]); }
+        else if (type === 13) for (let c = 0; c < n; c++) { let i = base + dv.getUint16(h + 8 + c * 2); const [P, i1] = db.varint(i); const [rowid, i2] = db.varint(i1); out.push({ rowid, v: db.record(db.payload(i2, P)) }); }
+      }
+      return out;
+    };
+    db.tables = {};
+    for (const r of db.rows(1)) { const [type, name, , root, sql] = r.v; if (type === 'table' && sql) db.tables[name.toLowerCase()] = { root, cols: SQLiteRO.cols(sql) }; }
+    // righe come oggetti {colonna: valore}; INTEGER PRIMARY KEY = rowid
+    db.select = (name) => {
+      const t = db.tables[name.toLowerCase()]; if (!t) return null;
+      return db.rows(t.root).map(r => { const o = {}; t.cols.forEach((c, k) => { o[c.name] = c.rowid ? r.rowid : (k < r.v.length ? r.v[k] : null); }); return o; });
+    };
+    return db;
+  },
+  vi(b, i) { let v = 0; for (let k = 0; k < 9; k++) { const x = b[i + k]; if (k === 8) return [v * 256 + x, i + 9]; v = v * 128 + (x & 127); if (x < 128) return [v, i + k + 1]; } },
+  cols(sql) {
+    const body = sql.slice(sql.indexOf('(') + 1, sql.lastIndexOf(')')); const parts = []; let d = 0, cur = '';
+    for (const ch of body) { if (ch === '(') d++; if (ch === ')') d--; if (ch === ',' && !d) { parts.push(cur); cur = ''; } else cur += ch; }
+    parts.push(cur);
+    return parts.map(s => s.trim()).filter(s => s && !/^(PRIMARY|UNIQUE|FOREIGN|CONSTRAINT|CHECK)\b/i.test(s))
+      .map(s => { const m = s.match(/^(?:"([^"]+)"|`([^`]+)`|\[([^\]]+)\]|(\S+))\s*(.*)$/); return { name: m[1] || m[2] || m[3] || m[4], rowid: /^INTEGER\s+PRIMARY\s+KEY/i.test(m[5] || '') }; });
+  }
+};
+const EngineDJ = {
+  // i blob di Engine sono qCompress: 4 byte di lunghezza + zlib
+  async unz(blob) {
+    if (!(blob instanceof Uint8Array) || blob.length < 6) return null;
+    try { const s = new Blob([blob.subarray(4)]).stream().pipeThrough(new DecompressionStream('deflate')); return new Uint8Array(await new Response(s).arrayBuffer()); } catch (e) { return null; }
+  },
+  sr(td) { if (!td || td.length < 8) return 0; return new DataView(td.buffer, td.byteOffset).getFloat64(0); },
+  // hot cue: conteggio (int64 BE), poi per ogni cue: etichetta, posizione in campioni (double), colore ARGB; poi cue principale
+  cues(q, sr) {
+    if (!q || !sr) return null;
+    const dv = new DataView(q.buffer, q.byteOffset, q.byteLength); let o = 0; const n = Number(dv.getBigInt64(0)); o = 8; const hot = [];
+    for (let k = 0; k < n && o < q.length; k++) { const L = q[o]; o += 1 + L; const pos = dv.getFloat64(o); o += 8 + 4; hot.push(pos >= 0 ? pos / sr : null); }
+    let main = null; if (o + 8 <= q.length) { const m = dv.getFloat64(o); if (m >= 0) main = m / sr; }
+    return { hot: hot.slice(0, 4), main };
+  },
+  // griglia: sr, campioni, flag, marcatori di default; poi quelli corretti dall'utente (questi in little endian)
+  grid(bd) {
+    if (!bd || bd.length < 33) return null;
+    const dv = new DataView(bd.buffer, bd.byteOffset, bd.byteLength), sr = dv.getFloat64(0); let o = 17;
+    const readM = () => { const n = Number(dv.getBigInt64(o)); o += 8; const m = []; for (let k = 0; k < n && o + 24 <= bd.length; k++) { m.push({ off: dv.getFloat64(o, true), beat: Number(dv.getBigInt64(o + 8, true)) }); o += 24; } return m; };
+    const def = readM(); let adj = []; try { adj = readM(); } catch (e) { }
+    const m = adj.length >= 2 ? adj : def; if (m.length < 2 || !sr) return null;
+    const bl = (m[1].off - m[0].off) / sr / Math.max(1, m[1].beat - m[0].beat); if (!(bl > 0.2 && bl < 1.5)) return null;
+    return { bpm: 60 / bl, first: m[0].off / sr - m[0].beat * bl };
+  },
+  async importFile(file) {
+    const db = SQLiteRO.open(await file.arrayBuffer());
+    const tracks = db.select('Track'); if (!tracks) throw new Error('nessuna tabella Track');
+    const perf = new Map(); for (const p of db.select('PerformanceData') || []) perf.set(p.trackId, p);
+    const by = DJImport.byName(), eng = new Map(); let matched = 0, cues = 0, grids = 0;
+    for (const r of tracks) {
+      const name = DJImport.base(r.filename || r.path); eng.set(r.id, name);
+      const t = by.get(name); if (!t) continue; matched++;
+      if (r.title && t.title === parseName(t.name).title) t.title = r.title; if (r.artist && !t.artist) t.artist = r.artist;
+      const p = perf.get(r.id) || r; // Engine 2/3: tabella a parte; Engine 1.x: colonne nella stessa tabella
+      const sr = this.sr(await this.unz(p.trackData)) || r.sampleRate || 44100;
+      const c = this.cues(await this.unz(p.quickCues), sr);
+      if (c) { cues += DJImport.cue(t, c.hot); if (c.main != null && t.cue == null) { t.cue = c.main; saveTrackMeta(t); } }
+      const g = this.grid(await this.unz(p.beatData)); if (g) { t.grid = g; grids++; saveTrackMeta(t); refreshGrid(t); }
+      renderRow(t);
+    }
+    // playlist: elenco collegato (nextEntityId), cartelle con parentListId
+    const lists = db.select('Playlist') || [], ents = db.select('PlaylistEntity') || []; let nPl = 0;
+    const byId = new Map(lists.map(l => [l.id, l])), full = (l) => { const parts = []; let x = l, g = 0; while (x && g++ < 20) { parts.unshift(x.title); x = byId.get(x.parentListId); } return parts.join(' / '); };
+    for (const l of lists) {
+      const es = ents.filter(e => e.listId === l.id); if (!es.length) continue;
+      const m = new Map(es.map(e => [e.id, e])), nexts = new Set(es.map(e => e.nextEntityId));
+      let cur = es.find(e => !nexts.has(e.id)); const ord = []; const seen = new Set();
+      while (cur && !seen.has(cur.id)) { seen.add(cur.id); ord.push(cur); cur = m.get(cur.nextEntityId); }
+      if (ord.length < es.length) for (const e of es) if (!seen.has(e.id)) ord.push(e);
+      DJImport.pl(full(l), ord.map(e => eng.get(e.trackId)).filter(Boolean), 'engine'); nPl++;
+    }
+    return { msg: `Engine DJ: ${nPl} playlist, ${matched}/${tracks.length} brani in libreria, ${cues} hot cue, ${grids} griglie` };
+  }
+};
+
 
 const Analyzer = {
   q: [], busy: 0, worker: null, cb: new Map(), seq: 1, max: Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)),
@@ -2079,10 +2207,112 @@ function toggleRec() {
     const blob = new Blob(recChunks, { type: recorder.mimeType || 'audio/webm' }); recorder = null; $('#rec').classList.remove('on'); $('#rec').querySelector('.lbl').textContent = 'Rec';
     const d = new Date(), pad = (n) => String(n).padStart(2, '0');
     const filename = `mix-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.webm`;
-    saveFile(filename, blob);
+    SetHistory.recStop(filename); saveFile(filename, blob);
   };
-  recorder.start(1000); $('#rec').classList.add('on'); $('#rec').querySelector('.lbl').textContent = 'Stop';
+  recorder.start(1000); SetHistory.recStart(); $('#rec').classList.add('on'); $('#rec').querySelector('.lbl').textContent = 'Stop';
 }
+
+// ======================= Storico dei set =======================
+// Ogni brano che resta in onda (deck in play e udibile) per almeno 20 s entra nella scaletta della serata.
+// Una serata finisce dopo 3 ore senza brani. Se registri, la scaletta ha anche i tempi della registrazione.
+const SetHistory = {
+  data: [], MIN: 20, GAP: 3 * 3600e3, _t: 0,
+  TRASH: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  async load() { try { const d = await DB.get('meta', '__history'); if (Array.isArray(d)) this.data = d; } catch (e) { } },
+  save() { this.data = this.data.slice(-80); DB.put('meta', '__history', this.data); },
+  cur(make) {
+    const s = this.data[this.data.length - 1], now = Date.now();
+    if (s && now - (s.end || s.start) < this.GAP) return s;
+    if (!make) return null;
+    const n = { id: 's' + now.toString(36), start: now, end: now, items: [], rec: [] }; this.data.push(n); return n;
+  },
+  audible(d) { return d.playing && d.ch && d.ch.fader.gain.value * d.ch.xf.gain.value > 0.06; },
+  tick() {
+    const now = performance.now(); if (now - this._t < 1000) return; const dt = this._t ? (now - this._t) / 1000 : 0; this._t = now;
+    for (const d of [decks.A, decks.B]) {
+      if (!d || !d.track) continue;
+      if (d._hT !== d.track) { d._hT = d.track; d._heard = 0; d._logged = false; }
+      if (d._logged || !this.audible(d)) continue;
+      d._heard += dt;
+      if (d._heard >= this.MIN) { d._logged = true; this.log(d, Date.now() - d._heard * 1000); }
+    }
+  },
+  log(d, at) {
+    const t = d.track, s = this.cur(true), v = trackView(t);
+    s.items.push({ at: Math.round(at), key: t.key, name: t.name, title: t.title || parseName(t.name).title, artist: t.artist || '', bpm: v ? Math.round(v.bpm) : 0, tone: v && v.key ? (v.key.camelot || v.key.name || String(v.key)) : '', deck: d.id, auto: !!Automix.on });
+    s.end = Date.now(); this.save(); if (!$('#history').hidden) this.render();
+  },
+  recStart() { const s = this.cur(true); s.rec.push({ start: Date.now(), dur: 0, name: '' }); s.end = Date.now(); this.save(); },
+  recStop(name) { const s = this.cur(false); const r = s && s.rec[s.rec.length - 1]; if (r && !r.dur) { r.dur = Math.round((Date.now() - r.start) / 1000); r.name = name; this.save(); } },
+  // --- esportazioni ---
+  hm(ms) { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); },
+  ts(sec) { sec = Math.max(0, Math.round(sec)); const h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, x = sec % 60, p = (n) => String(n).padStart(2, '0'); return (h ? h + ':' + p(m) : p(m)) + ':' + p(x); },
+  day(ms) { return new Date(ms).toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); },
+  line(it) { return (it.artist ? it.artist + ' – ' : '') + it.title; },
+  // tempi rispetto alla registrazione: il brano già in onda quando parte il Rec è a 00:00
+  recTimes(s) {
+    const r = s.rec.find(x => x.dur) || s.rec[0]; if (!r) return null;
+    const end = r.start + (r.dur ? r.dur * 1000 : 1e15), out = [];
+    s.items.forEach((it, i) => { const nx = s.items[i + 1]; if (it.at < end && (it.at >= r.start || !nx || nx.at > r.start)) out.push({ it, sec: (it.at - r.start) / 1000 }); });
+    return { r, list: out };
+  },
+  text(s, withRec) {
+    const rt = withRec ? this.recTimes(s) : null;
+    const head = `Set del ${this.day(s.start)} · ${s.items.length} brani\n\n`;
+    if (rt) return head + rt.list.map(x => `${this.ts(x.sec)} ${this.line(x.it)}`).join('\n') + '\n\nMixato con MixMafia';
+    return head + s.items.map((it, i) => `${i + 1}. ${this.line(it)}`).join('\n') + '\n\nMixato con MixMafia';
+  },
+  m3u(s) { return '#EXTM3U\n' + s.items.map(it => `#EXTINF:-1,${this.line(it)}\n${it.name}`).join('\n') + '\n'; },
+  csv(s) {
+    const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"', rt = this.recTimes(s), rmap = new Map(rt ? rt.list.map(x => [x.it, this.ts(x.sec)]) : []);
+    return 'N;Ora;Tempo registrazione;Artista;Titolo;BPM;Tonalita;Deck;File\n' + s.items.map((it, i) => [i + 1, this.hm(it.at), rmap.get(it) || '', it.artist, it.title, it.bpm || '', it.tone || '', it.deck, it.name].map(q).join(';')).join('\n') + '\n';
+  },
+  fname(s, ext) { const d = new Date(s.start), p = (n) => String(n).padStart(2, '0'); return `set-${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.${ext}`; },
+  async copy(txt) {
+    try { await navigator.clipboard.writeText(txt); toast('Scaletta copiata: incollala dove vuoi'); return; } catch (e) { }
+    const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e) { } ta.remove();
+    toast(ok ? 'Scaletta copiata: incollala dove vuoi' : 'Copia non riuscita qui: usa "Scarica testo"');
+  },
+  // --- pannello ---
+  open() { $('#history').hidden = false; const s = this.data[this.data.length - 1]; this.sel = this.sel && this.data.some(x => x.id === this.sel) ? this.sel : s && s.id; this.render(); },
+  close() { $('#history').hidden = true; },
+  render() {
+    const ov = $('#history'), nav = ov.querySelector('.hs-list'), body = ov.querySelector('.st-body');
+    const list = this.data.slice().reverse();
+    nav.innerHTML = list.length ? list.map(s => `<button data-hs="${s.id}" class="${s.id === this.sel ? 'on' : ''}"><b>${new Date(s.start).toLocaleDateString('it-IT', { day: 'numeric', month: 'short' })}</b><span>${this.hm(s.start)} · ${s.items.length} brani${s.rec.length ? ' · rec' : ''}</span></button>`).join('') : '<div class="hint" style="padding:8px 10px">Ancora nessun set</div>';
+    const s = this.data.find(x => x.id === this.sel);
+    if (!s) { body.innerHTML = `<h3>Storico dei set</h3><div class="hs-empty"><p>Qui trovi la scaletta di ogni serata: ogni brano che resta in onda per almeno 20 secondi viene segnato con l'ora.</p><p>Se registri il set, la scaletta ha anche i tempi della registrazione, pronti per Mixcloud o YouTube.</p></div>`; return; }
+    const dur = Math.max(0, (s.end - s.start) / 1000), rt = this.recTimes(s), rmap = new Map(rt ? rt.list.map(x => [x.it, this.ts(x.sec)]) : []);
+    body.innerHTML = `<h3>${escapeHtml(this.day(s.start))}</h3>
+      <div class="hs-sub">${this.hm(s.start)}–${this.hm(s.end)} · ${this.ts(dur)} · ${s.items.length} brani${rt ? ` · registrazione ${this.ts(rt.r.dur || 0)}${rt.r.name ? ' (' + escapeHtml(rt.r.name) + ')' : ''}` : ''}</div>
+      <div class="hs-acts"><button data-ha="copy" class="primary">Copia per i social</button>${rt ? '<button data-ha="copyrec" title="Scaletta con i minuti della registrazione (Mixcloud, YouTube, SoundCloud)">Copia con tempi del Rec</button>' : ''}<button data-ha="txt">Testo</button><button data-ha="m3u">m3u</button><button data-ha="csv">CSV</button><button data-ha="pl" title="Crea una playlist con questi brani">Playlist</button><div class="spacer"></div><button data-ha="del" class="ghost ib" title="Elimina questo set dallo storico" aria-label="Elimina"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></div>
+      <ol class="hs-items">${s.items.map((it, i) => `<li style="--i:${Math.min(i, 20)}"><span class="hs-t">${rmap.has(it) ? `<em>${rmap.get(it)}</em>` : ''}${this.hm(it.at)}</span><span class="hs-n">${i + 1}</span><span class="hs-tt"><b>${escapeHtml(it.title)}</b>${it.artist ? `<small>${escapeHtml(it.artist)}</small>` : ''}</span><span class="hs-m">${it.bpm || ''}${it.tone ? ' · ' + escapeHtml(it.tone) : ''}</span><span class="dotc" style="background:var(--${it.deck === 'A' ? 'a' : 'b'})" title="Deck ${it.deck}${it.auto ? ' · Automix' : ''}"></span></li>`).join('') || '<li class="hint">Nessun brano ancora</li>'}</ol>`;
+  },
+  act(a) {
+    const s = this.data.find(x => x.id === this.sel); if (!s) return;
+    if (a === 'copy') this.copy(this.text(s, false));
+    else if (a === 'copyrec') this.copy(this.text(s, true));
+    else if (a === 'txt') saveFile(this.fname(s, 'txt'), new Blob([this.text(s, !!this.recTimes(s))], { type: 'text/plain' }));
+    else if (a === 'm3u') saveFile(this.fname(s, 'm3u'), new Blob([this.m3u(s)], { type: 'audio/x-mpegurl' }));
+    else if (a === 'csv') saveFile(this.fname(s, 'csv'), new Blob(['\ufeff' + this.csv(s)], { type: 'text/csv' }));
+    else if (a === 'pl') { const keys = s.items.map(it => lib.tracks.some(t => t.key === it.key) ? it.key : 'rb-missing|' + it.name.toLowerCase()); Playlists.create('Set ' + new Date(s.start).toLocaleDateString('it-IT'), keys, 'storico'); Playlists.save(); Playlists.renderSide(); toast('Playlist creata dal set'); }
+    else if (a === 'del') {
+      const b = $('#history [data-ha="del"]');
+      if (!b.classList.contains('arm')) { b.classList.add('arm'); b.textContent = 'Conferma'; setTimeout(() => { if (b.isConnected) { b.classList.remove('arm'); b.innerHTML = this.TRASH; } }, 3000); return; }
+      this.data = this.data.filter(x => x !== s); this.sel = this.data.length ? this.data[this.data.length - 1].id : null; this.save(); this.render();
+    }
+  },
+  bind() {
+    const ov = $('#history');
+    $('#histBtn').onclick = () => this.open();
+    ov.addEventListener('click', (e) => {
+      if (e.target === ov || e.target.closest('.st-close')) return this.close();
+      const h = e.target.closest('[data-hs]'); if (h) { this.sel = h.dataset.hs; this.render(); return; }
+      const a = e.target.closest('[data-ha]'); if (a) this.act(a.dataset.ha);
+    });
+    this.load();
+  }
+};
 
 // ======================= Bind generale =======================
 let decks = {};
@@ -2185,7 +2415,7 @@ function init() {
   SetMemory.load(); $('#amLearn').checked = SetMemory.on; $('#amLearn').onchange = (e) => { SetMemory.on = e.target.checked; localStorage.setItem('mmLearn', SetMemory.on ? '1' : '0'); };
   $('#amLearnInfo').onclick = (e) => { e.preventDefault(); if (!SetMemory.data.n) return; const n = Date.now(); if (n - (SetMemory._rc || 0) < 3000) { SetMemory._rc = 0; SetMemory.reset(); } else { SetMemory._rc = n; toast('Clicca di nuovo per dimenticare lo stile imparato'); } };
   for (const b of $$('.livemash')) b.onclick = () => LiveMash.toggle();
-  Settings.init();
+  Settings.init(); SetHistory.bind();
   { const q = $('#quantize'), setQ = (on) => { q.checked = on; q.classList.toggle('on', on); q.setAttribute('aria-pressed', on); localStorage.setItem('mmQuantize', on ? '1' : '0'); }; setQ(localStorage.getItem('mmQuantize') !== '0'); q.onclick = () => setQ(!q.checked); }
   $('#coachBtn').classList.toggle('on', Coach.on); $('#coachBtn').onclick = () => Coach.toggle();
   $('#helpClose').onclick = () => $('#help').hidden = true;
@@ -2230,12 +2460,12 @@ function init() {
       }
       if (frame % 3 === 0) rangeFills();
       if (frame % 2 === 0) SegInd.tick();
-      Coach.tick(); SetMemory.tick(); MixHud.tick();
+      Coach.tick(); SetMemory.tick(); MixHud.tick(); SetHistory.tick();
     }
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
-  window.__dj = { DJImport, Settings, LiveMash, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
+  window.__dj = { SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, LiveMash, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
 }
 let focusDeck = null;
 function setFocusDeck(d) { focusDeck = d; for (const x of [decks.A, decks.B]) x.el.classList.toggle('focus', x === d); }

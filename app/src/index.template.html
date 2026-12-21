@@ -49,10 +49,11 @@
       <button data-lv="A"><span class="dotc" style="background:var(--a)"></span>Abbinati ad A</button>
       <button data-lv="B"><span class="dotc" style="background:var(--b)"></span>Abbinati a B</button>
       <button data-lv="played"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg>Già suonati</button>
-      <div class="sideh"><span>Playlist</span><span class="sact"><button id="plNew" class="ib" title="Nuova playlist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="rbImport" class="ib" title="Importa playlist: rekordbox (.xml), VirtualDJ (database.xml, .vdjfolder), Serato (.crate), m3u"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></button></span></div>
+      <button id="histBtn" title="Scaletta di ogni serata, con orari, da copiare o scaricare"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h8"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>Storico dei set</button>
+      <div class="sideh"><span>Playlist</span><span class="sact"><button id="plNew" class="ib" title="Nuova playlist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="rbImport" class="ib" title="Importa playlist e cue: rekordbox (.xml), Engine DJ (m.db), VirtualDJ (database.xml, .vdjfolder), Serato (.crate), m3u"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></button></span></div>
       <div id="plList"></div>
       <input id="plNewName" class="plrename" placeholder="Nome e Invio" hidden>
-      <input type="file" id="rbInput" accept=".xml,.vdjfolder,.m3u,.m3u8,.crate,text/xml" multiple hidden>
+      <input type="file" id="rbInput" accept=".xml,.vdjfolder,.m3u,.m3u8,.crate,.db,text/xml" multiple hidden>
       <div class="side-foot" title="Intervallo BPM per l'analisi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/></svg><select id="bpmRange" title="Intervallo BPM per l'analisi (per drum &amp; bass scegli 88–176)">
         <option value="80">80–160</option><option value="70">70–140</option><option value="88">88–176</option>
       </select></div>
@@ -135,6 +136,10 @@
   </nav>
   <div class="st-main"><button class="st-close xclose" title="Chiudi" aria-label="Chiudi"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5M8.5 3.5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="st-body"></div></div>
   <input type="file" id="stBgInput" accept="image/*" hidden>
+</div></div>
+<div class="overlay" id="history" hidden><div class="st-box hs-box">
+  <nav class="st-nav"><div class="st-title">Storico dei set</div><div class="hs-list"></div></nav>
+  <div class="st-main"><button class="st-close xclose" title="Chiudi" aria-label="Chiudi"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5M8.5 3.5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="st-body"></div></div>
 </div></div>
 <div class="overlay" id="help" hidden><div class="box"><button id="helpClose" class="xclose box-x" title="Chiudi" aria-label="Chiudi"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5M8.5 3.5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
   <h2>Come si usa</h2>

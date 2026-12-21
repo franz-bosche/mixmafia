@@ -1,0 +1,21 @@
+const puppeteer=require('puppeteer-core');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',userDataDir:'/tmp/mmh'+Date.now(),args:['--no-sandbox','--autoplay-policy=no-user-gesture-required'],defaultViewport:{width:1440,height:900,deviceScaleFactor:1}});
+const p=await b.newPage();const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('file://'+path.resolve('dist/index.html'));
+await (await p.$('#fileInput')).uploadFile(...[0,1].map(i=>path.resolve(`test/t${i}.wav`)));
+await p.waitForFunction(()=>__dj.lib.tracks.length===2&&__dj.lib.tracks.every(t=>t.a),{timeout:90000});
+await p.evaluate(async()=>{const H=__dj.SetHistory;H.MIN=2;const [t0,t1]=__dj.lib.tracks;await __dj.decks.A.load(t0,{force:true});await __dj.decks.B.load(t1,{force:true});document.querySelector('#xfader').value=0;document.querySelector('#xfader').dispatchEvent(new Event('input',{bubbles:true}));__dj.decks.A.play();});
+await sleep(4000);
+// B silenziato dal crossfader: non deve entrare
+await p.evaluate(()=>{__dj.decks.B.play();document.querySelector('#rec').click();});
+await sleep(3000);
+await p.evaluate(()=>{const x=document.querySelector('#xfader');x.value=1;x.dispatchEvent(new Event('input',{bubbles:true}));});
+await sleep(4000);
+await p.evaluate(()=>document.querySelector('#rec').click());await sleep(800);
+const r=await p.evaluate(()=>{const H=__dj.SetHistory,s=H.data[H.data.length-1];return {n:H.data.length,items:s.items.map(i=>[i.title,i.deck,i.bpm,i.tone]),rec:s.rec,text:H.text(s,true),csv:H.csv(s)}});
+console.log(JSON.stringify(r,null,1));
+await p.click('#histBtn');await sleep(800);await p.screenshot({path:'test/hist.png'});
+await p.evaluate(()=>document.querySelector('[data-ha="pl"]').click());await sleep(300);
+console.log('pl',await p.evaluate(()=>JSON.stringify(__dj.Playlists.list.map(x=>[x.name,x.keys.length]))));
+await p.evaluate(()=>{__dj.decks.A.stop();__dj.decks.B.stop();});await p.goto('about:blank');await p.goto('file://'+path.resolve('dist/index.html'));await sleep(2500);console.log('persist',await p.evaluate(()=>__dj.SetHistory.data.length&&__dj.SetHistory.data[0].items.length));
+console.log('ERRS',errs);await b.close();})();

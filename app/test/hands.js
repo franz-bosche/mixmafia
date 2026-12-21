@@ -46,7 +46,7 @@ const { chromium } = require('playwright'), path = require('path');
   ok('frenata di 1 s, poi pausa; velocità ripristinata', br.still && br.mid < 0.7 && br.el > 950 && br.el < 1200 && Math.abs(br.d - 0.5) < 0.05 && Math.abs(br.back - 1.03) < 1e-6, br); ok('play durante la frenata = riparte; a 0 pausa immediata', br.pl && Math.abs(br.res - 1.03) < 1e-6 && br.inst);
   // --- BPM originale, con l'altro deck in sync ---
   const bk = await p.evaluate(async () => {
-    A.setRate(1.04); A.rateNow = 1.04; A.play(null, A.posOfBeat(A.a.introEnd - 14)); B.play(null, 20); B.sync(); await wait(200);
+    A.setRate(1.04); A.rateNow = 1.04; A.play(null, A.posOfBeat(A.a.introEnd - 14)); A.play(null, A.posOfBeat(H.nextDrop(A).beat - 14)); /* 14 beat prima del drop trovato, dovunque sia */ B.play(null, 20); B.sync(); await wait(200);
     const ph = () => { const t = __dj.ctx.currentTime, x = A.beatOf(A.posAt(t)) - B.beatOf(B.posAt(t)) * __dj.bestTempoRatio(A.a.bpm, B.a.bpm).mult; return x - Math.round(x); };
     const f0 = ph(), n = H.nextDrop(A); H.bpmBack(A); let mx = 0, last = A.rate; const t0 = performance.now(); while (A._back && performance.now() - t0 < 15000) { await wait(50); mx = Math.max(mx, Math.abs(A.rate - last)); last = A.rate; }
     await wait(60); return { drop: n, intro: A.a.introEnd, beat: A.beatOf(A.pos), rate: A.rate, step: mx, f0, f1: ph() };

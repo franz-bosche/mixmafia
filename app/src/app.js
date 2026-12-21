@@ -1749,7 +1749,7 @@ const WORDMARKS = [
   { id: 'gothic', name: 'Gotica', text: 'MixMafia' },
   { id: 'graffiti', name: 'Graffiti', text: 'MixMafia' },
   { id: 'neon', name: 'Neon', text: 'MixMafia' },
-  { id: 'safe', name: 'MiMaf*a', text: 'MiMaf*a' },
+  { id: 'safe', name: 'MixMaf*a', text: 'MixMaf*a' },
 ];
 const DECK_PALETTES = [
   { id: 'classic', name: 'Blu · Arancio', a: '#4f9dff', b: '#ff8a4c' },

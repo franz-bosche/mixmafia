@@ -22,7 +22,7 @@ const deck=id=>`<div class="deck" id="deck${id}">
  <div class="row cues"><span class="hot">${[1,2,3,4].map(i=>`<button class="pad" title="Hot cue ${i} (Shift+clic cancella)">${i}</button>`).join('')}</span><span class="grow"></span><span class="seg mini"><button class="bj" data-j="-4" title="Indietro 4 beat">−4</button><button class="bj" data-j="4" title="Avanti 4 beat">+4</button></span><span class="seg mini loops">${[['0.5','½'],['1','1'],['2','2'],['4','4'],['8','8'],['16','16']].map(([v,l])=>`<button data-l="${v}" title="Loop ${l} beat">${l}</button>`).join('')}</span></div>
  </div>
 </div>`;
-let h=r('index.template.html').replace('/*__CSS__*/',()=>r('style.css')+'\n'+r('requests.css')).replace('<!--__DECK_A__-->',deck('A')).replace('<!--__DECK_B__-->',deck('B'))
- .replace('/*__STEMS__*/',()=>r('stems-worklet.js').replace(/<\/script/g,'<\\/script')).replace('/*__ANALYSIS__*/',()=>r('analysis.js').replace(/<\/script/g,'<\\/script')).replace('/*__APP__*/',()=>r('app.js').replace('/*__LICENSE__*/',()=>LICENSE).replace('/*__MIDI__*/',()=>r('midi-presets.js')+'\n'+r('midi.js')+'\n'+REQUESTS).replace(/<\/script/g,'<\\/script'));
+let h=r('index.template.html').replace('/*__CSS__*/',()=>r('style.css')+'\n'+r('requests.css')+'\n'+r('link.css')).replace('<!--__DECK_A__-->',deck('A')).replace('<!--__DECK_B__-->',deck('B'))
+ .replace('/*__STEMS__*/',()=>r('stems-worklet.js').replace(/<\/script/g,'<\\/script')).replace('/*__ANALYSIS__*/',()=>r('analysis.js').replace(/<\/script/g,'<\\/script')).replace('/*__APP__*/',()=>r('app.js').replace('/*__LICENSE__*/',()=>LICENSE).replace('/*__MIDI__*/',()=>r('midi-presets.js')+'\n'+r('midi.js')+'\n'+REQUESTS+'\n'+r('link.js')+'\n'+r('remote.js')+'\n'+r('b2b.js')).replace(/<\/script/g,'<\\/script'));
 fs.mkdirSync(path.join(__dirname,'dist'),{recursive:true});
 fs.writeFileSync(path.join(__dirname,'dist','index.html'),h); console.log('dist/index.html',h.length);

@@ -1,0 +1,262 @@
+// ======================= Telecomando dal telefono + scheda "Collega" =======================
+// Inserito da build.js dentro app.js (dopo midi.js e requests.js): vede decks, Automix, lib, compat, toast...
+// Il PC apre una stanza con un nome casuale lungo (nel QR). Il telefono apre SITO/t#STANZA, si collega
+// (diretto con WebRTC se possibile, altrimenti dal server) e manda comandi; il PC manda lo stato.
+const Profile = {
+  K: 'mmProfile',
+  get() {
+    let p = {}; try { p = JSON.parse(localStorage.getItem(this.K) || '{}'); } catch (e) { }
+    const lic = window.MixMafiaLicense && MixMafiaLicense.state && MixMafiaLicense.state.license;
+    const acc = lic && (lic.payload || lic);
+    const accName = (acc && acc.name) || localStorage.getItem('mm_acc_name') || '', accPhoto = localStorage.getItem('mm_acc_avatar') || '';
+    // prima quello scelto qui nell'app, poi quello dell'account MixMafia (pagina /account del sito)
+    return { name: (p.name || accName).slice(0, 40), photo: p.photo || accPhoto };
+  },
+  set(k, v) { let p = {}; try { p = JSON.parse(localStorage.getItem(this.K) || '{}'); } catch (e) { } p[k] = v; localStorage.setItem(this.K, JSON.stringify(p)); this.changed(); },
+  changed() { Connect.render(); window.B2B && B2B.profileChanged(); },
+  // foto ridimensionata a 128 px (JPEG ~6 KB): viaggia nella stanza senza pesare
+  async pick() {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = async () => {
+      const f = inp.files[0]; if (!f) return;
+      try {
+        const img = await createImageBitmap(f), S = 128, c = document.createElement('canvas'); c.width = c.height = S;
+        const s = Math.min(img.width, img.height), g = c.getContext('2d');
+        g.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, S, S);
+        this.set('photo', c.toDataURL('image/jpeg', 0.82));
+      } catch (e) { toast('Immagine non valida'); }
+    };
+    inp.click();
+  },
+  initials(n) { const w = String(n || 'DJ').trim().split(/\s+/); return ((w[0] || 'D')[0] + (w[1] ? w[1][0] : (w[0] || 'J')[1] || '')).toUpperCase(); },
+  hue(n) { let h = 0; for (const c of String(n || 'dj')) h = (h * 31 + c.charCodeAt(0)) % 360; return h; },
+  avatar(p, cls = '') {
+    const n = (p && p.name) || 'DJ';
+    if (p && p.photo && /^(data:image\/(jpeg|png|webp);base64,|https:\/\/)/.test(p.photo)) return `<span class="mm-av ${cls}"><img alt="" src="${escapeHtml(p.photo)}"></span>`;
+    const h = this.hue(n);
+    return `<span class="mm-av ${cls}" style="background:linear-gradient(135deg,hsl(${h} 55% 46%),hsl(${(h + 50) % 360} 60% 34%))">${escapeHtml(this.initials(n))}</span>`;
+  },
+};
+
+// vista compatta di un brano, uguale per telefono e B2B
+function linkTrack(t) {
+  if (!t) return null;
+  const k = t.a && t.a.key;
+  return { id: t.id, title: t.title || '', artist: t.artist || '', bpm: t.a ? +trackBpm(t).toFixed(1) : 0, key: k ? k.camelotNum + k.camelotLetter : '', kc: k ? camColor(k.camelotNum) : '', dur: t.a ? Math.round(t.a.duration || 0) : 0, ok: !!t.a };
+}
+function linkQrSvg(text, px = 4, margin = 2) {
+  const q = qrcode(0, 'M'); q.addData(text); q.make();
+  const n = q.getModuleCount(), size = (n + margin * 2) * px;
+  let d = '';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += `M${(x + margin) * px} ${(y + margin) * px}h${px}v${px}h-${px}z`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+const linkSite = () => { try { const s = localStorage.getItem('mm_site'); if (s) return s.replace(/\/$/, ''); } catch (e) { } return /mixmafia/.test(location.host) ? location.origin : 'https://mixmafia.vercel.app'; };
+const LINK_ICONS = {
+  phone: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.6"/><path d="M11 18.5h2"/></svg>',
+  link: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>',
+  b2b: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="3.2"/><circle cx="16.5" cy="9.5" r="2.6"/><path d="M2.5 19.5c.8-3.2 3-5 5.5-5s4.7 1.8 5.5 5"/><path d="M14 15.2c.8-.5 1.6-.7 2.5-.7 2 0 3.7 1.4 4.3 3.9"/></svg>',
+};
+
+const Remote = {
+  K: { room: 'mm_remote_room', on: 'mm_remote_on' },
+  C: null, room: null, phones: [], sig: '', lastFull: 0, timer: null, link: 'offline',
+  get on() { return !!this.C; },
+  url() { return linkSite() + '/t#' + this.room; },
+  start(fresh) {
+    this.stop(true);
+    this.room = (!fresh && localStorage.getItem(this.K.room)) || MMLink.rid(22);
+    localStorage.setItem(this.K.room, this.room); localStorage.setItem(this.K.on, '1');
+    this.C = MMLink.join({
+      topic: 'mmr-' + this.room, role: 'host', meta: { dev: 'pc', name: Profile.get().name || 'MixMafia' },
+      onPeers: (l) => { const was = this.phones.length; this.phones = l.filter((p) => p.dev === 'phone'); if (this.phones.length > was) { toast('Telefono collegato come telecomando'); this.push(true); } Connect.render(); },
+      onLink: (s) => { this.link = s; Connect.render(); },
+      onMsg: (ev, p, from) => this.onMsg(ev, p, from),
+    });
+    clearInterval(this.timer); this.timer = setInterval(() => this.push(false), 250);
+    Connect.render();
+  },
+  stop(keep) {
+    if (this.C) { this.C.send('bye', {}); this.C.close(); }
+    this.C = null; this.phones = []; clearInterval(this.timer); this.timer = null;
+    if (!keep) localStorage.removeItem(this.K.on);
+    Connect.render();
+  },
+  // nuovo QR: chi aveva il vecchio non comanda più
+  rotate() { localStorage.removeItem(this.K.room); this.start(true); toast('Nuovo QR: il vecchio non funziona più'); },
+  // ---------- stato verso il telefono ----------
+  audible(d) { return !!(d.playing && ((Automix.on && (Automix.lead === d || (Automix.trans && Automix.trans.I === d))) || (meterPk[d.id] && meterPk[d.id].v > 4))); },
+  deck(d) {
+    const t = linkTrack(d.track);
+    return { id: d.id, t, pos: d.track ? +d.pos.toFixed(2) : 0, dur: d.buffer ? +d.buffer.duration.toFixed(2) : 0, rate: +d.rate.toFixed(4), bpm: d.a ? +d.effBpm().toFixed(1) : 0, play: d.playing, air: this.audible(d) };
+  },
+  amState() {
+    const st = { on: Automix.on, full: $('#amAuto').checked, pace: $('#amPace').value, sw: $('#amSwitch').value, len: $('#amLen').value };
+    if (Automix.trans) {
+      const tr = Automix.trans, now = ctx.currentTime;
+      const k = clamp((now - tr.tStart) / tr.bd, 0, Math.max(1, tr.L));
+      st.tr = { o: tr.O.id, i: tr.I.id, style: STYLE_NAMES[tr.style] || '', prog: now < tr.tStart ? 0 : +(tr.L ? k / tr.L : 1).toFixed(3), wait: now < tr.tStart ? +(tr.tStart - now).toFixed(1) : 0 };
+    } else if (Automix.on && Automix.plan && Automix.lead && Automix.lead.a) {
+      const O = Automix.lead, p = Automix.plan;
+      st.plan = { o: O.id, next: linkTrack(O.other.track), left: Math.max(0, Math.round(O.timeAtPos(O.posOfBeat(Automix.prepBeat(p))) - ctx.currentTime)), style: STYLE_NAMES[p.style] || '' };
+    } else if (Automix.on) { const m = $('#amState .am-msg'); st.msg = m ? m.textContent.slice(0, 140) : ''; }
+    return st;
+  },
+  state() {
+    return { decks: [this.deck(decks.A), this.deck(decks.B)], am: this.amState(), q: Automix.queue.slice(0, 40).map(linkTrack), master: +(+$('#master').value).toFixed(3), lib: lib.tracks.length, name: Profile.get().name };
+  },
+  push(force) {
+    if (!this.C || !this.phones.length || !ctx) return;
+    const s = this.state();
+    // senza posizione: se cambia qualcosa d'altro manda subito, altrimenti ogni 3 s (il telefono fa scorrere il tempo da solo)
+    const sig = JSON.stringify([s.decks.map((d) => [d.t && d.t.id, d.play, d.air, d.rate, d.bpm]), s.am, s.q.map((t) => t.id), s.master]);
+    const nowMs = Date.now();
+    if (!force && sig === this.sig && nowMs - this.lastFull < 3000) return;
+    this.sig = sig; this.lastFull = nowMs;
+    this.C.send('state', s);
+  },
+  hello(to) {
+    const sw = $$('#amSwitch option').filter((o) => !o.hidden).map((o) => [o.value, o.textContent]);
+    this.C.send('hello', { sw, colors: Settings.colors(), name: Profile.get().name }, to);
+    this.push(true);
+  },
+  // ---------- comandi dal telefono ----------
+  find(q, n = 40) {
+    const w = String(q || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/\s+/).filter(Boolean);
+    const cur = (Automix.lead && Automix.lead.track) || (decks.A.playing ? decks.A.track : decks.B.playing ? decks.B.track : null);
+    let list = lib.tracks;
+    if (w.length) list = list.filter((t) => { const s = (t.title + ' ' + t.artist).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); return w.every((x) => s.includes(x)); });
+    else if (cur && cur.a) {
+      const used = new Set([...Automix.played, ...Automix.queue.map((t) => t.id), decks.A.track && decks.A.track.id, decks.B.track && decks.B.track.id]);
+      list = list.filter((t) => t.a && !used.has(t.id)).map((t) => ({ t, s: Automix.pairScore(cur, t, 0) })).sort((a, b) => b.s - a.s).map((x) => x.t);
+    }
+    return list.slice(0, n).map((t) => { const v = linkTrack(t); if (cur && cur.a && t.a) { const c = compat(trackView(cur), trackView(t)); v.fit = Math.round(c.score != null ? c.score * 100 : (c.key.s * 60 + Math.max(0, 1 - c.bpmDiff / 0.25) * 40)); } return v; });
+  },
+  async onMsg(ev, p, from) {
+    if (ev === 'hi') return this.hello(from);
+    if (ev === 'find') return this.C.send('found', { q: p.q || '', list: this.find(p.q) }, from);
+    if (ev !== 'cmd' || !p || typeof p.c !== 'string') return;
+    let ok = true, msg = '';
+    const tr = (id) => byId(id);
+    const selSet = (sel, v) => { const el = $(sel); if (!el || ![...el.options].some((o) => o.value === v)) return false; el.value = v; el.dispatchEvent(new Event('change')); return true; };
+    try {
+      switch (p.c) {
+        case 'am': if (!!p.on !== Automix.on) { if (p.on) await Automix.start(); else Automix.stop(); } msg = Automix.on ? 'Automix acceso' : 'Automix spento'; break;
+        case 'full': { const ck = $('#amAuto'); ck.checked = !!p.v; ck.dispatchEvent(new Event('change')); msg = p.v ? 'Automix completo' : 'Automix parziale'; break; }
+        case 'pace': ok = selSet('#amPace', String(p.v)); break;
+        case 'sw': ok = selSet('#amSwitch', String(p.v)); break;
+        case 'now':
+          if (Automix.on) { if (Automix.trans) { ok = false; msg = 'Transizione già in corso'; } else { Automix.mixNow(); msg = 'Switch in arrivo'; } }
+          else { ok = false; msg = 'Accendi prima l\'Automix'; }
+          break;
+        case 'play': { const d = decks[p.d]; if (!d || !d.track) { ok = false; msg = 'Deck vuoto'; break; } resumeAudio(); d.toggle(); msg = `Deck ${d.id}: ${d.playing ? 'play' : 'pausa'}`; break; }
+        case 'load': {
+          const d = decks[p.d], t = tr(p.id);
+          if (!d || !t) { ok = false; msg = 'Brano non trovato'; break; }
+          if (this.audible(d) || (Automix.trans && (Automix.trans.O === d || Automix.trans.I === d))) { ok = false; msg = `Il deck ${d.id} è in onda`; break; }
+          const r = await d.load(t, { force: true });
+          if (r === false) { ok = false; msg = 'Non caricato'; break; }
+          if (Automix.on && !Automix.trans && Automix.lead === d.other) await Automix.prepareNext(t);
+          msg = `Caricato su ${d.id}: ${t.title}`; break;
+        }
+        case 'qadd': { const t = tr(p.id); if (!t) { ok = false; break; } Automix.add(t); msg = 'In coda: ' + t.title; break; }
+        case 'qnext': {
+          const t = tr(p.id); if (!t) { ok = false; break; }
+          Automix.queue = Automix.queue.filter((x) => x !== t); Automix.queue.unshift(t); Analyzer.bump(t); Automix.renderQueue();
+          // se l'Automix ha già preparato un altro brano sul deck libero, lo sostituisce (se non sta già mixando)
+          if (Automix.on && !Automix.trans && Automix.lead && Automix.lead.other.track !== t && !Automix.lead.other.playing) { Automix.queue.shift(); await Automix.prepareNext(t); }
+          msg = 'Prossimo: ' + t.title; break;
+        }
+        case 'qrm': { const i = Automix.queue.findIndex((x) => x.id === p.id); if (i >= 0) Automix.remove(i); break; }
+        case 'qmove': {
+          const i = Automix.queue.findIndex((x) => x.id === p.id); if (i < 0) { ok = false; break; }
+          const [t] = Automix.queue.splice(i, 1); Automix.queue.splice(clamp(p.to | 0, 0, Automix.queue.length), 0, t); Automix.renderQueue(); break;
+        }
+        case 'master': { const v = clamp(+p.v || 0, 0, 1); const el = $('#master'); el.value = v; el.oninput({ target: el }); rangeFills(); break; }
+        default: ok = false; msg = 'Comando sconosciuto';
+      }
+    } catch (e) { ok = false; msg = 'Errore: ' + (e.message || e); }
+    if (p.rid) this.C.send('ack', { rid: p.rid, ok, msg }, from);
+    this.push(true);
+  },
+  bigQr() {
+    const ov = document.createElement('div'); ov.className = 'overlay rq-big';
+    ov.innerHTML = `<div class="rq-bigbox"><div class="rq-bigt">Telecomando</div><div class="rq-bigqr">${linkQrSvg(this.url(), 10, 2)}</div><div class="hint">Inquadra con la fotocamera del telefono. Tocca per chiudere.</div></div>`;
+    const close = () => { ov.remove(); document.removeEventListener('keydown', esc, true); };
+    const esc = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+    ov.onclick = close; document.addEventListener('keydown', esc, true); document.body.appendChild(ov);
+  },
+  html() {
+    if (!this.on) return `<div class="cn-sec"><div class="cn-h">${LINK_ICONS.phone}<b>Telecomando</b></div>
+      <div class="hint">Inquadri un QR e il telefono diventa il telecomando di questo set: Automix, switch, coda e brani nei deck. Comodo se ti allontani dalla console.</div>
+      <button class="primary" data-cn="rOn">Attiva il telecomando</button></div>`;
+    const st = { direct: ['ok', 'Diretto'], relay: ['ok2', 'Via internet'], connecting: ['wait', 'Mi collego…'], offline: ['bad', 'Senza rete'] };
+    const ph = this.phones.length ? this.phones.map((p) => { const s = p.direct ? st.direct : st.relay; return `<div class="cn-peer"><span class="cn-dot ${s[0]}"></span>${LINK_ICONS.phone}<span class="grow">${escapeHtml(p.name || 'Telefono')}</span><span class="hint">${s[1]}</span></div>`; }).join('')
+      : `<div class="cn-peer muted"><span class="cn-dot ${st[this.link] ? st[this.link][0] : 'wait'}"></span><span class="grow">${this.link === 'offline' ? 'Senza connessione: riprovo da solo' : 'In attesa del telefono'}</span></div>`;
+    return `<div class="cn-sec"><div class="cn-h">${LINK_ICONS.phone}<b>Telecomando</b><span class="cn-live">attivo</span></div>
+      <div class="cn-qrrow"><div class="rq-qr cn-qr" data-cn="rBig" title="Mostra il QR in grande">${linkQrSvg(this.url(), 3, 2)}</div>
+      <div class="cn-qrtxt"><div class="hint">Inquadra il QR con il telefono. Non serve installare niente.</div>${ph}</div></div>
+      <div class="rq-btns"><button data-cn="rCopy">Copia link</button><button data-cn="rNew" title="Il vecchio QR smette di funzionare">Nuovo QR</button><button data-cn="rOff">Spegni</button></div></div>`;
+  },
+  async click(a) {
+    if (a === 'rOn') this.start(false);
+    else if (a === 'rOff') this.stop(false);
+    else if (a === 'rNew') this.rotate();
+    else if (a === 'rBig') this.bigQr();
+    else if (a === 'rCopy') { try { await navigator.clipboard.writeText(this.url()); toast('Link copiato'); } catch (e) { toast(this.url(), 6000); } }
+  },
+  init() { if (localStorage.getItem(this.K.on) && localStorage.getItem(this.K.room)) this.start(false); },
+};
+
+// ---------- scheda "Collega": profilo DJ, telecomando, B2B ----------
+const Connect = {
+  body: null, btn: null,
+  init() {
+    const tabs = $('.sidepanel .tabs'); if (!tabs) return;
+    this.btn = document.createElement('button'); this.btn.dataset.tab = 'connect'; this.btn.title = 'Collega: telecomando e B2B';
+    this.btn.innerHTML = LINK_ICONS.link + '<span class="tl">Collega</span><i class="cn-badge" hidden></i>';
+    tabs.insertBefore(this.btn, tabs.querySelector('[data-tab="info"]'));
+    this.body = document.createElement('div'); this.body.className = 'tabbody'; this.body.id = 'tab-connect'; this.body.hidden = true;
+    $('#tab-mashup').after(this.body);
+    this.btn.onclick = () => { showTab('connect'); this.render(); };
+    this.body.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-cn]'); if (!b) return;
+      const a = b.dataset.cn;
+      if (a === 'pPhoto') return Profile.pick();
+      if (a[0] === 'r') return Remote.click(a);
+      if (window.B2B) B2B.click(a, b);
+    });
+    this.body.addEventListener('change', (e) => { if (e.target.id === 'cnName') Profile.set('name', e.target.value.trim().slice(0, 40)); });
+    this.body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'cnName') e.target.blur(); if (e.key === 'Enter' && e.target.id === 'bbCode') B2B.click('bJoin'); e.stopPropagation(); });
+  },
+  visible() { return this.body && !this.body.hidden; },
+  render() {
+    if (!this.body) return;
+    const on = Remote.on || (window.B2B && B2B.active);
+    if (this.btn) { const bd = this.btn.querySelector('.cn-badge'); bd.hidden = !on; }
+    if (!this.visible()) return;
+    const ae = document.activeElement; if (ae && this.body.contains(ae) && ae.tagName === 'INPUT') return;
+    const p = Profile.get();
+    this.body.innerHTML = `<div class="cn-prof">${Profile.avatar(p, 'lg')}<div class="cn-pinfo"><input id="cnName" maxlength="40" placeholder="Il tuo nome da DJ" value="${escapeHtml(p.name)}"><button class="ghost cn-photo" data-cn="pPhoto">Cambia foto</button></div></div>
+      ${Remote.html()}${window.B2B ? B2B.html() : ''}`;
+  },
+};
+
+// ---------- da telefono: il set si fa dal computer, qui c'è il telecomando ----------
+function mobileGate() {
+  const small = Math.min(screen.width, screen.height) < 760 && matchMedia('(pointer:coarse)').matches;
+  if (!small || sessionStorage.getItem('mmMobileOk')) return;
+  const ov = document.createElement('div'); ov.className = 'mm-mobile';
+  ov.innerHTML = `<div class="mm-mbox"><div class="mm-mlogo">${$('header .logo') ? $('header .logo').innerHTML : ''}</div>
+    <h1>Il set si fa dal computer</h1>
+    <p>MixMafia ha bisogno di uno schermo grande, delle tue cartelle di musica e di una buona scheda audio. Dal telefono puoi però comandare il set.</p>
+    <div class="mm-msteps"><div><b>1</b><span>Apri MixMafia sul computer</span></div><div><b>2</b><span>Scheda <i>Collega</i> → Attiva il telecomando</span></div><div><b>3</b><span>Inquadra il QR con questo telefono</span></div></div>
+    <button class="primary" data-m="ok">Apri comunque</button></div>`;
+  ov.querySelector('[data-m="ok"]').onclick = () => { sessionStorage.setItem('mmMobileOk', '1'); ov.remove(); };
+  document.body.appendChild(ov);
+}
+
+queueMicrotask(() => {
+  Connect.init(); Remote.init(); mobileGate();
+  if (window.__dj) Object.assign(window.__dj, { Remote, Connect, Profile });
+});

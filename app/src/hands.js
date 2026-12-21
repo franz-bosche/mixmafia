@@ -409,7 +409,7 @@ const Hands = {
   P.toggle = function (...a) {
     const h = Hands.S[this.id], tr = Automix.trans;
     if (this._brk) { Hands.brakeCancel(this); return; } // secondo tocco durante la frenata: riparte
-    if (this.playing && h && h.brake && !this.scr && !(tr && (tr.O === this || tr.I === this))) { if (this._roll) Hands.rollEnd(this); if (this._back) Hands.backStop(this); Hands.brakeStart(this, () => o.toggle.apply(this, a)); return; }
+    if (this.playing && !Hold.on && h && h.brake && !this.scr && !(tr && (tr.O === this || tr.I === this))) { if (this._roll) Hands.rollEnd(this); if (this._back) Hands.backStop(this); Hands.brakeStart(this, () => o.toggle.apply(this, a)); return; }
     return o.toggle.apply(this, a);
   };
   // mentre la mano è sul disco (o c'è un roll/una frenata) l'Automix aspetta

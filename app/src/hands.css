@@ -8,7 +8,7 @@
 .disc-art{position:absolute;inset:7px;border-radius:50%;background:center/cover no-repeat}
 .disc:not(.art) .disc-art{inset:36px;background:color-mix(in srgb,var(--dc) 30%,#14161b)}
 .disc-spin::after{content:"";position:absolute;left:50%;top:1px;width:3px;height:15px;margin-left:-1.5px;border-radius:2px;background:#fff;box-shadow:0 0 3px rgba(0,0,0,.7)}
-.disc.empty .disc-spin{opacity:.5}
+.disc.nodisc .disc-spin{opacity:.5}
 .deck .disc .badge{position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px 0 0 -16px;border-radius:50%;font-size:14px;pointer-events:none;color:var(--dc);background:#0d0f13;border:2px solid var(--dc)}
 .deck.live .disc .badge,body:not(.has-live) .deck.focus .disc .badge{background:var(--dc);color:#0b0c10;box-shadow:0 0 0 3px rgba(8,9,12,.7)}
 .brk{height:44px;min-width:38px;padding:0 6px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--faint);position:relative;overflow:hidden}

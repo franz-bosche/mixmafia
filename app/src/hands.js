@@ -348,7 +348,7 @@ const Hands = {
   tick() {
     for (const id of ['A', 'B']) {
       const d = decks[id], h = this.S[id]; if (!h) continue;
-      if (h.track !== d.track) { const t = h.track = d.track; h.art.style.backgroundImage = ''; h.disc.classList.toggle('empty', !t); h.disc.classList.remove('art'); if (t) Cover.get(t).then(u => { if (u && h.track === t) { h.art.style.backgroundImage = `url("${u}")`; h.disc.classList.add('art'); } }); }
+      if (h.track !== d.track) { const t = h.track = d.track; h.art.style.backgroundImage = ''; h.disc.classList.toggle('nodisc', !t); h.disc.classList.remove('art'); if (t) Cover.get(t).then(u => { if (u && h.track === t) { h.art.style.backgroundImage = `url("${u}")`; h.disc.classList.add('art'); } }); }
       const a = Math.round((d.pos / TURN % 1) * 720) / 2; if (h.a !== a) { h.a = a; h.spin.style.transform = `rotate(${a}deg)`; }
       const lp = !!d.loop; if (h.lp !== lp) { h.lp = lp; h.q.off.classList.toggle('on', lp); }
       const rl = !!d._roll; if (h.rl !== rl) { h.rl = rl; h.q.roll.classList.toggle('on', rl); }
@@ -409,7 +409,7 @@ const Hands = {
   P.toggle = function (...a) {
     const h = Hands.S[this.id], tr = Automix.trans;
     if (this._brk) { Hands.brakeCancel(this); return; } // secondo tocco durante la frenata: riparte
-    if (this.playing && h && h.brake && !this.scr && !(tr && (tr.O === this || tr.I === this))) { if (this._roll) Hands.rollEnd(this); if (this._back) Hands.backStop(this); Hands.brakeStart(this, () => o.toggle.apply(this, a)); return; }
+    if (this.playing && !Hold.on && h && h.brake && !this.scr && !(tr && (tr.O === this || tr.I === this))) { if (this._roll) Hands.rollEnd(this); if (this._back) Hands.backStop(this); Hands.brakeStart(this, () => o.toggle.apply(this, a)); return; }
     return o.toggle.apply(this, a);
   };
   // mentre la mano è sul disco (o c'è un roll/una frenata) l'Automix aspetta

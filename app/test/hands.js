@@ -6,9 +6,12 @@ const { chromium } = require('playwright'), path = require('path');
   p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   await p.addInitScript(() => { const i = { id: '1', name: 'Prova MIDI', state: 'connected' }; const acc = { inputs: new Map([['1', i]]), outputs: new Map() }; navigator.requestMIDIAccess = async () => acc; window.__send = (...a) => i.onmidimessage({ data: new Uint8Array(a) }); });
   await p.goto('file://' + path.resolve(__dirname, '../dist/index.html'));
+  let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log(c ? 'ok  ' : 'NO  ', n, x == null ? '' : JSON.stringify(x)); };
+  // deck vuoti: il disco sta accanto al titolo, a ogni larghezza
+  for (const w of [1100, 1280, 1440, 1920]) { await p.setViewportSize({ width: w, height: 800 }); const g = await p.evaluate(() => ['A', 'B'].map(i => { const r = s => document.querySelector(`#deck${i} ${s}`).getBoundingClientRect(); return [r('.disc').right <= r('.overview').left, Math.abs(r('.overview').right - r('.dhead').right) < 2]; })); ok('disco e titolo a ' + w + ' px', g.flat().every(Boolean), g); }
+  await p.setViewportSize({ width: 1440, height: 900 });
   await p.setInputFiles('#fileInput', process.argv.slice(2, 4));
   await p.waitForFunction(() => __dj.lib.tracks.length === 2 && __dj.lib.tracks.every(t => t.status === 'pronto'), { timeout: 60000 });
-  let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log(c ? 'ok  ' : 'NO  ', n, x == null ? '' : JSON.stringify(x)); };
   await p.evaluate(async () => {
     const { decks: { A, B }, lib } = __dj; window.A = A; window.B = B; window.H = __dj.Hands; window.wait = ms => new Promise(r => setTimeout(r, ms));
     await A.load(lib.tracks[0]); await B.load(lib.tracks[1]); await H.loadWorklet();
@@ -69,7 +72,9 @@ const { chromium } = require('playwright'), path = require('path');
   });
   ok('MIDI', mi.turn === 200 && Math.abs(mi.sc + 0.9) < 0.01 && mi.pl && mi.r1 && !mi.r2 && mi.s[1] === mi.s[0] + 1 && mi.s[2] === mi.s[0] && mi.f[0] && mi.f[1] && !mi.f[2] && mi.brake === 1 && mi.amt === 1 && !mi.loop, mi);
   // --- Automix acceso: roll e scratch non rompono il set ---
-  const am = await p.evaluate(async () => { H.setBrake(A, 0); B.stop(); A.play(null, A.posOfBeat(40)); __dj.Automix.start(); await wait(600); const d = __dj.Automix.lead; H.rollStart(d, 0.5); await wait(300); const held = !!d._roll && !!d.loop; H.rollEnd(d); await wait(100); H.scratchStart(d); await wait(200); H.scratchEnd(d); await wait(400); const r = { held, on: __dj.Automix.on, plan: !!__dj.Automix.plan, playing: d.playing, same: __dj.Automix.lead === d }; await d.load(__dj.lib.tracks[1], { force: true }); return r; });
+  const am = await p.evaluate(async () => { H.setBrake(A, 0); B.stop(); A.play(null, A.posOfBeat(40)); __dj.Automix.start(); await wait(600); const d = __dj.Automix.lead; H.rollStart(d, 0.5); await wait(300); const held = !!d._roll && !!d.loop; H.rollEnd(d); await wait(100); H.scratchStart(d); await wait(200); H.scratchEnd(d); await wait(400); const r = { held, on: __dj.Automix.on, plan: !!__dj.Automix.plan, playing: d.playing, same: __dj.Automix.lead === d }; return r; });
   ok('con Automix acceso', am.held && am.on && am.playing && am.same, am);
+  const ap = await p.evaluate(async () => { const M = __dj.Automix; let d = M.lead; if (!d || !d.playing) return { skip: 1 }; H.setBrake(d, 0.5); d.toggle(); await wait(1200); const r = { paused: !d.playing, other: d.other.playing, same: M.lead === d }; H.setBrake(d, 0); d.toggle(); await wait(300); r.back = d.playing && Math.abs(d.rate - 1) < 0.2; return r; });
+  ok('pausa con stop vinile in Automix: si ferma e non parte il successivo', ap.paused && !ap.other && ap.same && ap.back, ap);
   ok('nessun errore in pagina', !errs.length, errs); console.log(bad ? bad + ' prove non passate' : 'Tutte le prove passate'); await b.close(); process.exit(bad ? 1 : 0);
 })();

@@ -7,13 +7,13 @@ function rig(name, saved) {
   const log = [];
   const mk = (id) => ({ id, playing: false, buffer: { duration: 200 }, track: { id: 1 }, range: 0.08, rateNow: 1, pausedPos: 0, cue: 0, hot: [null, 5, null, null], loop: null, syncOn: false, a: { beatLen: 0.5 },
     get rate() { return this.rateNow; }, setRate(r) { this.rateNow = r; }, toggle() { this.playing = !this.playing; log.push('toggle' + id); }, play(w, p) { this.playing = true; if (p != null) this.pausedPos = p; log.push('play' + id); }, pause() { this.playing = false; log.push('pause' + id); },
-    cueBtn() { log.push('cue' + id); if (this.playing) { this.playing = false; this.pausedPos = this.cue; } else this.cue = this.pausedPos; }, sync() { this.syncOn = true; }, hotCue(i) { log.push('hot' + id + (i + 1)); }, setLoop() { this.loop = {}; }, exitLoop() { this.loop = null; } });
+    cueBtn() { log.push('cue' + id); if (this.playing) { this.playing = false; this.pausedPos = this.cue; } else this.cue = this.pausedPos; }, sync() { this.syncOn = true; }, syncBtn() { this.syncOn = !this.syncOn; }, hotCue(i) { log.push('hot' + id + (i + 1)); }, setLoop() { this.loop = {}; }, exitLoop() { this.loop = null; } });
   const decks = { A: mk('A'), B: mk('B') }, xf = { value: 0.5 };
   const mixerState = { A: { fader: 0.85, trim: 0, hi: 0, mid: 0, low: 0, filter: 0 }, B: { fader: 0.85, trim: 0, hi: 0, mid: 0, low: 0, filter: 0 } };
   const inp = { id: '1', name, state: 'connected' }, sent = [], out = { id: '2', name, state: 'connected', send: (b) => sent.push([...b]) };
   const acc = { inputs: new Map([['1', inp]]), outputs: new Map([['2', out]]) };
   const env = { decks, mixerState, console, setTimeout, clearTimeout, setInterval, clearInterval, performance, Promise, Map, Set, URL,
-    get focusDeck() { return decks.A; }, ctx: { currentTime: 0 }, lib: { sel: null }, Automix: { on: false, start() { this.on = true; }, stop() { this.on = false; } }, LiveMash: { toggle() { log.push('mash'); } },
+    Hold: { on: false }, get focusDeck() { return decks.A; }, ctx: { currentTime: 0 }, lib: { sel: null }, Automix: { on: false, start() { this.on = true; }, stop() { this.on = false; } }, LiveMash: { toggle() { log.push('mash'); } },
     $: (s) => (s === '#xfader' ? xf : null), $$: () => [], toast: (t) => log.push('toast:' + t), escapeHtml: String, clamp: (v, a, b) => Math.max(a, Math.min(b, v)), resumeAudio() { }, updateDeckUI() { }, updateDeckLive() { },
     mixerSet: (id, k, v) => { mixerState[id][k] = v; }, setXfader: (v) => { xf.value = v; }, DB: { get: async () => saved || null, put: async (s, k, v) => { env.saved = v; } },
     navigator: { requestMIDIAccess: async () => acc }, document: { }, window: {}, addEventListener() { } };

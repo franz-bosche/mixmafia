@@ -96,7 +96,7 @@ const Midi = {
   },
   lit(a, d) {
     switch (a) {
-      case 'play': return d.playing && !d._midiCueHeld;
+      case 'play': return d.playing && !Hold.on && !d._midiCueHeld;
       case 'cue': return !!d.buffer && (d._midiCueHeld || (!d.playing && Math.abs(d.pausedPos - d.cue) < 0.02));
       case 'sync': return !!d.syncOn;
       case 'loop': return !!d.loop;
@@ -187,11 +187,11 @@ const Midi = {
         // come sui CDJ: fermo sul cue, suona finché tieni premuto
         if (d.buffer && !d.playing && Math.abs(d.pausedPos - d.cue) < 0.02) { d.play(null, d.cue); d._midiCueHeld = true; } else d.cueBtn();
         break;
-      case 'sync': if (d.syncOn) { d.syncOn = false; updateDeckUI(d); } else d.sync(); break;
+      case 'sync': d.syncBtn(); break;
       case 'hot1': case 'hot2': case 'hot3': case 'hot4': d.hotCue(+a.slice(3) - 1, false); break;
       case 'loop': d.loop ? d.exitLoop() : d.setLoop(4); updateDeckUI(d); break;
       case 'load': if (lib.sel) d.load(lib.sel); else toast('Seleziona un brano in libreria'); break;
-      case 'automix': Automix.on ? Automix.stop() : Automix.start(); break;
+      case 'automix': Automix.toggle(); break;
       case 'mixnow': Automix.mixNow(); break;
       case 'fxswitch': Automix.fxSwitch(Automix.fxChoice); break;
       case 'loopoff': if (v > 0) Hands.loopOff(d); break;

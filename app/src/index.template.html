@@ -51,9 +51,11 @@
       <button data-lv="B"><span class="dotc" style="background:var(--b)"></span>Abbinati a B</button>
       <button data-lv="played"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v4h4"/><path d="M12 7v5l3 2"/></svg>Già suonati</button>
       <button id="histBtn" title="Scaletta di ogni serata, con orari, da copiare o scaricare"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h8"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg>Storico dei set</button>
+      <div id="dirTree" class="tree"></div>
       <div id="usbBox"></div>
-      <div class="sideh"><span>Playlist</span><span class="sact"><button id="plNew" class="ib" title="Nuova playlist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="rbImport" class="ib" title="Importa playlist e cue: rekordbox (.xml), Engine DJ (m.db), VirtualDJ (database.xml, .vdjfolder), Serato (.crate), m3u"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></button></span></div>
-      <div id="plList"></div>
+      <div id="usbTree" class="tree"></div>
+      <div class="sideh" id="plHead"><span>Playlist</span><span class="sact"><button id="fdNew" class="ib" title="Nuova cartella di playlist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg></button><button id="plNew" class="ib" title="Nuova playlist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg></button><button id="rbImport" class="ib" title="Importa playlist e cue: rekordbox (.xml), Engine DJ (m.db), VirtualDJ (database.xml, .vdjfolder), Serato (.crate), m3u"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></button></span></div>
+      <div id="plList" class="tree"></div>
       <input id="plNewName" class="plrename" placeholder="Nome e Invio" hidden>
       <input type="file" id="rbInput" accept=".xml,.vdjfolder,.m3u,.m3u8,.crate,.db,text/xml" multiple hidden>
       <div class="side-foot" title="Intervallo BPM per l'analisi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 18a8 8 0 1 1 16 0"/><path d="m12 18 4-6"/></svg><select id="bpmRange" title="Intervallo BPM per l'analisi (per drum &amp; bass scegli 88–176)">
@@ -154,8 +156,10 @@
   5. <b>Mashup</b>: per il brano selezionato elenca i brani compatibili, tenendo conto di quanto cambia la tonalità quando li porti allo stesso BPM.<br><br>
   6. <b>Effetti</b>: scegli tape stop, backspin, beat roll, scratch… e premi <b>Switch ora</b>.<br>
   7. <b>Voce</b> / <b>Base</b> sul deck: spegni la voce (strumentale) o la base (acapella). Versione beta.<br>
+  8. <b>Disco</b>: trascinalo per lo scratch. Sotto trovi effetti e <b>Roll</b>: frecce o rotella per scegliere, tocca o tieni premuto per usarli.<br>
+  9. Accanto a play scegli quanto dura lo <b>stop vinile</b>. La freccia che scende vicino al pitch riporta il brano al BPM originale prima del drop.<br>
   Il pulsante <b>Libreria</b> in alto rimpicciolisce i deck per vedere più brani.<br><br>
-  Tasti: <kbd>Spazio</kbd> play/pausa del deck selezionato (bordo colorato) · <kbd>Shift</kbd>+<kbd>Spazio</kbd> l'altro deck · <kbd>←</kbd> <kbd>→</kbd> scegli il deck · <kbd>A</kbd> avvia/ferma Automix · <kbd>M</kbd> mixa ora<br>
+  Tasti: <kbd>Spazio</kbd> play/pausa del deck selezionato (lettera con il contorno; il bordo acceso indica il deck in onda) · <kbd>Shift</kbd>+<kbd>Spazio</kbd> l'altro deck · <kbd>←</kbd> <kbd>→</kbd> scegli il deck · <kbd>A</kbd> avvia/ferma Automix · <kbd>M</kbd> mixa ora · <kbd>L</kbd> esci dal loop · <kbd>R</kbd> BPM originale piano piano<br>
   Deck A <kbd>Z</kbd> cue <kbd>X</kbd> play <kbd>C</kbd> sync · Deck B <kbd>,</kbd> cue <kbd>.</kbd> play <kbd>-</kbd> sync · <kbd>Shift</kbd>+clic su un hot cue lo cancella · doppio clic su pitch, fader e crossfader li riporta al centro.</div>
 
 </div></div>

@@ -1,31 +1,33 @@
-// Home: forme d'onda finte per i due deck e il conto alla rovescia del drop, a tempo con l'animazione CSS da 8 s.
+// Home: asterischi del logo sparsi per tutta la pagina, ognuno con il suo movimento lento.
 (() => {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let seed = 7;
+  let seed = 11;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  document.querySelectorAll('[data-wave]').forEach((w) => {
-    const n = innerWidth < 520 ? 48 : 72, drop = w.dataset.wave === 'b' ? 0.45 : 0;
+  const NS = 'http://www.w3.org/2000/svg';
+  const layer = document.createElement('div');
+  layer.className = 'ast-layer'; layer.setAttribute('aria-hidden', 'true');
+  const place = () => {
+    layer.textContent = '';
+    const H = document.documentElement.scrollHeight, W = document.documentElement.clientWidth;
+    const n = Math.round(Math.min(64, Math.max(22, H / (W < 600 ? 150 : 100))));
     for (let i = 0; i < n; i++) {
-      const x = i / n, body = x > drop ? 0.55 + 0.45 * rnd() : 0.15 + 0.25 * rnd();
-      const b = document.createElement('i');
-      b.style.height = Math.round(Math.max(2, body * 34 * (i % 4 === 0 ? 1 : 0.7))) + 'px';
-      w.append(b);
+      const svg = document.createElementNS(NS, 'svg');
+      svg.setAttribute('viewBox', '-50 -50 100 100');
+      const use = document.createElementNS(NS, 'use'); use.setAttribute('href', '#mmA'); svg.append(use);
+      const big = rnd() < 0.12, size = big ? 56 + rnd() * 44 : 14 + rnd() * 30;
+      const red = rnd() < 0.2;
+      svg.setAttribute('class', 'fl' + (red ? ' red' : ''));
+      // stanno ai lati del testo: più fitti vicino ai bordi
+      const side = rnd(), x = side < 0.4 ? rnd() * 18 : side < 0.8 ? 82 + rnd() * 16 : 18 + rnd() * 64;
+      svg.style.cssText = `left:${x}%;top:${(i + rnd()) / n * 100}%;width:${size.toFixed(0)}px;opacity:${(red ? 0.5 : 0.18 + rnd() * 0.4).toFixed(2)};` +
+        `--r0:${Math.round(rnd() * 360)}deg;--dx:${Math.round((rnd() - 0.5) * 60)}px;--dy:${Math.round((rnd() - 0.5) * 70)}px;` +
+        `animation-duration:${(14 + rnd() * 22).toFixed(1)}s,${(18 + rnd() * 30).toFixed(1)}s;animation-delay:-${(rnd() * 20).toFixed(1)}s,-${(rnd() * 20).toFixed(1)}s;` +
+        `animation-direction:normal,${rnd() < 0.5 ? 'normal' : 'reverse'}`;
+      layer.append(svg);
     }
-  });
-  const hud = document.querySelector('[data-hud]');
-  if (!hud || reduce) return;
-  const t0 = performance.now(), labels = (t) => {
-    // 0-2.8 s: conto alla rovescia, 2.8-4.8 s: passaggio, 4.8-7.2 s: B in onda, poi si riparte
-    if (t < 2.8) return 'drop tra ' + Math.max(1, 8 - Math.floor(t / 0.35)) + ' beat';
-    if (t < 4.8) return 'scambio dei bassi';
-    if (t < 7.2) return 'B in onda';
-    return 'prossimo brano pronto';
   };
-  let last = '';
-  const tick = (now) => {
-    const s = labels(((now - t0) / 1000) % 8);
-    if (s !== last) { hud.textContent = s; last = s; }
-    requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
+  const start = () => { document.body.prepend(layer); place(); };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', start); else start();
+  let t; addEventListener('resize', () => { clearTimeout(t); t = setTimeout(place, 300); });
+  if (reduce) layer.classList.add('still');
 })();

@@ -1,4 +1,4 @@
-/* Home di MixMafia: minimale come prima, con un lato street (tipografia condensata, ticker, diavoletti). */
+/* Home di MixMafia: minimale come prima, con un lato street (tipografia condensata, asterischi del logo in movimento). */
 @font-face{font-family:"Archivo";font-style:normal;font-weight:100 900;font-stretch:62% 125%;font-display:swap;src:url(/fonts/archivo-latin.woff2) format("woff2");unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
 @font-face{font-family:"Archivo";font-style:normal;font-weight:100 900;font-stretch:62% 125%;font-display:swap;src:url(/fonts/archivo-latin-ext.woff2) format("woff2");unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF}
 
@@ -28,33 +28,8 @@ body.landing::before{content:"";position:fixed;inset:0;pointer-events:none;z-ind
 .cta{display:flex;gap:12px;flex-wrap:wrap}
 .whisper{color:var(--muted);font-size:14.5px;margin:18px 0 0;max-width:40em}
 
-.hero-art{margin:0;position:relative;display:flex;flex-direction:column;align-items:center;gap:6px}
-.devil{width:min(100%,360px);height:auto;overflow:visible;filter:drop-shadow(0 30px 60px rgba(255,45,77,.18))}
-.eyes{transform-box:fill-box;transform-origin:center;animation:blink 5.5s infinite}
-.tail,.tail-tip{transform-origin:176px 176px;animation:tail 3.2s ease-in-out infinite}
-@keyframes blink{0%,46%,50%,100%{transform:scaleY(1)}48%{transform:scaleY(.1)}}
-@keyframes tail{0%,100%{transform:rotate(0)}50%{transform:rotate(-9deg)}}
 
-.mixer{width:min(100%,420px);background:rgba(18,21,29,.72);border:1px solid var(--line);border-radius:22px;padding:16px 18px 18px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.hud{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-bottom:10px}
-.hud-a,.hud-b{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-weight:800;color:#0b0d12;font-size:12px}
-.hud-a{background:var(--a)}.hud-b{background:var(--c)}.hud-txt{flex:1;text-align:center;font-variant-numeric:tabular-nums}
-.wave{height:34px;display:flex;align-items:center;gap:2px}
-.wave i{flex:1;border-radius:2px;min-height:2px}
-.wa i{background:var(--a)}.wb i{background:var(--c)}
-.wa{animation:fadeA 8s ease-in-out infinite}.wb{animation:fadeB 8s ease-in-out infinite}
-@keyframes fadeA{0%,35%{opacity:1}60%,90%{opacity:.18}100%{opacity:1}}
-@keyframes fadeB{0%,35%{opacity:.18}60%,90%{opacity:1}100%{opacity:.18}}
-.xf{position:relative;height:4px;border-radius:4px;margin-top:14px;background:linear-gradient(90deg,var(--a),var(--b),var(--c))}
-.xf i{position:absolute;top:50%;width:26px;height:14px;margin:-7px 0 0 -13px;border-radius:5px;background:#eef0f6;box-shadow:0 2px 8px rgba(0,0,0,.5);animation:xf 8s ease-in-out infinite}
-@keyframes xf{0%,35%{left:8%}60%,90%{left:92%}100%{left:8%}}
 
-/* ticker dei generi */
-.ticker{border-block:1px solid var(--line);overflow:hidden;padding:18px 0;background:rgba(255,255,255,.015)}
-.track{display:flex;gap:32px;width:max-content;animation:roll 38s linear infinite;align-items:center}
-.track span{font-stretch:62%;font-weight:900;font-size:clamp(34px,4.6vw,58px);line-height:1;color:transparent;-webkit-text-stroke:1.4px rgba(238,240,246,.5)}
-.track b{font-size:28px;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
-@keyframes roll{to{transform:translateX(-50%)}}
 
 /* cosa fa */
 .what{padding:110px 24px 40px}
@@ -91,15 +66,11 @@ body.landing::before{content:"";position:fixed;inset:0;pointer-events:none;z-ind
 
 @media (max-width:900px){
   .hero{grid-template-columns:1fr;min-height:0;padding-top:28px;gap:30px}
-  .hero-art{order:-1;flex-direction:row;align-items:flex-end;gap:14px}
-  .devil{width:120px;flex:none}.mixer{flex:1}
   .row-f{grid-template-columns:1fr;gap:10px;padding:26px 0}
   .secrets{grid-template-columns:1fr;gap:28px}
   .plan-grid{grid-template-columns:1fr}
   .top .lnk{display:none}
 }
-@media (max-width:520px){.hero-art{flex-direction:column;align-items:center}.devil{width:150px}.mixer{width:100%}}
-@media (prefers-reduced-motion:reduce){.eyes,.tail,.tail-tip,.wa,.wb,.xf i,.track{animation:none!important}.wb{opacity:.3}}
 
 /* pagine legali */
 .doc{max-width:760px;padding:30px 24px 20px}
@@ -116,29 +87,25 @@ body.landing::before{content:"";position:fixed;inset:0;pointer-events:none;z-ind
 @media (max-width:520px){.hero h1{font-size:23vw}}
 .top .name{font-weight:700;font-size:17px;letter-spacing:.1px}
 
-/* v2: niente diavoletti. Asterischi del logo sparsi e qualche dettaglio rosso */
-.hero,.what,.unique,.plans{position:relative}
-.ast.big{width:min(70%,280px);height:auto;margin-bottom:18px;animation:spin 40s linear infinite;filter:drop-shadow(0 20px 60px rgba(167,139,250,.25))}
-@keyframes spin{to{transform:rotate(360deg)}}
-.ast[class*=" s"]{position:absolute;pointer-events:none;height:auto;z-index:0}
-.ast[class*=" s"] g,.ast use{stroke:url(#mmG)}
-#mmA{stroke:url(#mmG)}
-.ast.s1{width:46px;top:70px;right:6%;opacity:.5;transform:rotate(12deg)}
-.ast.s2{width:18px;top:300px;left:-6px;opacity:.35}
-.ast.s3{width:30px;top:40px;right:3%;opacity:.55;transform:rotate(-20deg);z-index:2;stroke:#ff2d4d}
-.ast.s3 use{stroke:#ff2d4d}
-.ast.s4{width:64px;top:80px;right:12%;opacity:.22;transform:rotate(30deg)}
-.ast.s5{width:22px;bottom:40px;right:40%;opacity:.4}
-.ast.s5 use{stroke:#ff2d4d}
-.ast.s6{width:24px;top:20px;left:46%;opacity:.35;transform:rotate(18deg)}
-.what>*:not(.ast),.unique>*:not(.ast),.plans>*:not(.ast){position:relative;z-index:1}
+/* v3: niente slogan, niente mixer né striscia dei generi. Asterischi del logo sparsi e in movimento, qualche dettaglio rosso */
+.hero{grid-template-columns:1fr;min-height:0;padding:70px 24px 90px}
+.hero-copy{max-width:980px}
+.hero h1.desc{font-size:clamp(40px,5.6vw,80px);line-height:.98;max-width:17ch}
 .hero h1 .dot{font-style:normal;color:#ff2d4d;-webkit-text-fill-color:#ff2d4d}
-.rec{width:8px;height:8px;border-radius:50%;background:#ff2d4d;box-shadow:0 0 10px #ff2d4d;animation:rec 1.6s ease-in-out infinite}
-@keyframes rec{50%{opacity:.35}}
+.ast.big{width:64px;height:auto;display:block;margin:0 0 26px;animation:spin 18s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#mmA{stroke:url(#mmG)}
+.ast-layer{position:absolute;left:0;top:0;width:100%;height:100%;min-height:100vh;pointer-events:none;z-index:0;overflow:hidden}
+body.landing{position:relative}
+.ast-layer svg{position:absolute;height:auto;animation-name:drift,turn;animation-timing-function:ease-in-out,linear;animation-iteration-count:infinite,infinite}
+.ast-layer svg use{stroke:url(#mmG)}
+.ast-layer svg.red use{stroke:#ff2d4d}
+@keyframes drift{0%,100%{translate:0 0}50%{translate:var(--dx) var(--dy)}}
+@keyframes turn{from{rotate:var(--r0)}to{rotate:calc(var(--r0) + 360deg)}}
+.ast-layer.still svg{animation:none;rotate:var(--r0)}
 .row-f:hover h3{background:none;color:#ff2d4d;-webkit-text-fill-color:#ff2d4d}
-.vault{border-color:rgba(255,45,77,.3)}
-.track b:nth-of-type(3n){background:none;color:#ff2d4d;-webkit-text-fill-color:#ff2d4d}
+.vault{border-color:rgba(255,45,77,.3);backdrop-filter:blur(2px)}
 .plan.pro .price small{color:#ff6b7f}
-@media (max-width:900px){.ast.big{width:110px;margin:0}.ast.s1,.ast.s4{display:none}}
-@media (max-width:520px){.ast.big{width:120px}}
-@media (prefers-reduced-motion:reduce){.ast.big,.rec{animation:none!important}}
+.what,.plans{background:transparent}
+@media (max-width:900px){.hero{padding:30px 24px 60px}.ast.big{width:48px}}
+@media (prefers-reduced-motion:reduce){.ast.big{animation:none!important}}

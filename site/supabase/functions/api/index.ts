@@ -106,9 +106,12 @@ function planFromProfile(p: any) {
   const base = {
     trialUsed: !!p?.trial_used, cancelAtPeriodEnd: !!p?.cancel_at_period_end, hasPaymentMethod: !!p?.has_payment_method,
     hasSubscription: !!p?.sub_id, invite, inviteUntil,
+    inviteDays: invite ? (p.comp_days ?? null) : null,
+    inviteSince: invite && p.comp_since ? Math.floor(new Date(p.comp_since).getTime() / 1000) : null,
   };
-  // Pro regalato con un codice invito: vale finché lo decide l'admin (o fino alla data scelta)
-  if (invite && !PRO.has(status)) return { ...base, plan: 'pro', status: 'invite', trial: false, until: inviteUntil };
+  // Pro regalato con un buono: vale finché lo decide l'admin (o fino alla data scelta).
+  // Intanto l'abbonamento Stripe (prova o pagamento) resta sospeso: nessun addebito, vedi syncInvitePause.
+  if (invite) return { ...base, plan: 'pro', status: 'invite', subStatus: status, trial: false, until: inviteUntil };
   return {
     ...base, plan: PRO.has(status) ? 'pro' : 'free', status, trial: status === 'trialing',
     until: p?.period_end ? Math.floor(new Date(p.period_end).getTime() / 1000) : null,
@@ -185,6 +188,15 @@ async function licenseFor(user: { id: string; email?: string }) {
   const license = await signLicense({ v: 1, sub: user.id, plan: info.plan, status: info.status, trial: info.trial, until: info.until, iat: now, exp: now + LICENSE_TTL });
   const admin = ((await settings()).admin_user_ids || '').split(',').map((x) => x.trim()).includes(user.id);
   return { ...info, email: user.email, license, ...(admin ? { admin: true } : {}) };
+}
+// Buono attivo → sospende gli addebiti dell'abbonamento (pause_collection) fino alla fine del buono; buono tolto → riprende.
+async function syncInvitePause(userId: string) {
+  const p = await getProfile(userId);
+  if (!p.sub_id || !['trialing', 'active', 'past_due', 'unpaid'].includes(p.sub_status)) return;
+  await ensureStripe();
+  const invite = !!p.comp_active && (!p.comp_until || new Date(p.comp_until) > new Date());
+  const pause = invite ? { behavior: 'void', ...(p.comp_until ? { resumes_at: Math.floor(new Date(p.comp_until).getTime() / 1000) } : {}) } : '';
+  try { await stripe().subscriptions.update(p.sub_id, { pause_collection: pause as any }); } catch (e) { console.error('pausa abbonamento', e); }
 }
 const normCode = (c: unknown) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^MM(?=[A-Z0-9]{12}$)/, '');
 const failures = new Map<string, { n: number; t: number }>();
@@ -305,18 +317,18 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
     if (!user) return json({ error: 'Accesso richiesto' }, 401);
     await ensureStripe();
     const p = await getProfile(user.id);
-    if (!p.sub_id) return json({ error: 'Nessun abbonamento' }, 404);
     if (b.action === 'cancel' || b.action === 'resume') {
+      if (!p.sub_id) return json({ error: 'Nessun abbonamento' }, 404);
       const sub = await stripe().subscriptions.update(p.sub_id, { cancel_at_period_end: b.action === 'cancel' });
       await syncSubscription(sub);
       return json({ plan: planFromProfile(await getProfile(user.id)) });
     }
     const customer = await ensureCustomer(user, p);
-    const [sub, invoices] = await Promise.all([
-      stripe().subscriptions.retrieve(p.sub_id, { expand: ['default_payment_method'] }),
+    const [sub, invoices]: any[] = await Promise.all([
+      p.sub_id ? stripe().subscriptions.retrieve(p.sub_id, { expand: ['default_payment_method'] }) : null,
       stripe().invoices.list({ customer, limit: 12 }),
     ]);
-    let pm: any = sub.default_payment_method;
+    let pm: any = sub?.default_payment_method;
     if (!pm) {
       const c: any = await stripe().customers.retrieve(customer, { expand: ['invoice_settings.default_payment_method'] });
       pm = c?.invoice_settings?.default_payment_method || null;
@@ -325,8 +337,8 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
       ? (pm.card ? { brand: pm.card.brand, last4: pm.card.last4, exp: String(pm.card.exp_month).padStart(2, '0') + '/' + String(pm.card.exp_year).slice(-2) } : { brand: pm.type, last4: '', exp: '' })
       : null;
     return json({
-      plan: planFromProfile(p), card,
-      invoices: invoices.data.filter((i) => (i.total || 0) > 0).map((i) => ({ date: i.created, amount: i.total, currency: i.currency, status: i.status, url: i.hosted_invoice_url, pdf: i.invoice_pdf })),
+      plan: planFromProfile(p), card, paused: !!sub?.pause_collection,
+      invoices: invoices.data.filter((i: any) => (i.total || 0) > 0).map((i: any) => ({ date: i.created, amount: i.total, currency: i.currency, status: i.status, url: i.hosted_invoice_url, pdf: i.invoice_pdf })),
     });
   },
 
@@ -356,7 +368,10 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
       const p = await getProfile(user.id);
       const newUntil = row.days ? new Date(Date.now() + row.days * 864e5) : null;
       const keep = p.comp_active && (!p.comp_until || (newUntil && new Date(p.comp_until) > newUntil));
-      if (!keep) await db.from('mm_profiles').update({ comp_active: true, comp_until: newUntil?.toISOString() ?? null, comp_note: row.note, updated_at: new Date().toISOString() }).eq('id', user.id);
+      if (!keep) {
+        await db.from('mm_profiles').update({ comp_active: true, comp_until: newUntil?.toISOString() ?? null, comp_days: row.days ?? null, comp_since: new Date().toISOString(), comp_note: row.note, updated_at: new Date().toISOString() }).eq('id', user.id);
+        await syncInvitePause(user.id);
+      }
     }
     failures.delete(user.id);
     return json(await licenseFor(user));
@@ -388,9 +403,10 @@ const routes: Record<string, (req: Request, b: any) => Promise<Response>> = {
     } else if (b.action === 'set-invite') {
       const uid = String(b.userId || '');
       const row = b.mode === 'off' ? { comp_active: false }
-        : b.mode === 'forever' ? { comp_active: true, comp_until: null }
-        : { comp_active: true, comp_until: new Date(Date.now() + Math.max(1, Number(b.days) || 30) * 864e5).toISOString() };
+        : b.mode === 'forever' ? { comp_active: true, comp_until: null, comp_days: null, comp_since: now }
+        : (() => { const d = Math.max(1, Math.floor(Number(b.days) || 30)); return { comp_active: true, comp_until: new Date(Date.now() + d * 864e5).toISOString(), comp_days: d, comp_since: now }; })();
       await db.from('mm_profiles').upsert({ id: uid, ...row, updated_at: now });
+      await syncInvitePause(uid);
     } else if (b.action !== 'list') return json({ error: 'Azione non valida' }, 400);
     // elenco aggiornato
     const [{ data: users }, { data: profs }, { data: devs }, { data: codes }] = await Promise.all([

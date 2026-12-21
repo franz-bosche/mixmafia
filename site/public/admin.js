@@ -4,7 +4,7 @@ const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const day = (t) => (t ? new Date(typeof t === 'number' ? t * 1000 : t).toLocaleDateString('it-IT', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
 function planLabel(u) {
-  if (u.status === 'invite') return `Pro · invito ${u.inviteUntil ? 'fino al ' + day(u.inviteUntil) : 'senza scadenza'}`;
+  if (u.status === 'invite') return `Pro · buono ${u.inviteUntil ? (u.inviteDays ? u.inviteDays + ' gg, ' : '') + 'fino al ' + day(u.inviteUntil) : 'senza scadenza'}${u.inviteSince ? ' (dal ' + day(u.inviteSince) + ')' : ''}${u.hasSubscription ? ' · abbonamento sospeso' : ''}`;
   if (u.plan === 'pro') return (u.trial ? 'Pro · prova fino al ' : 'Pro · paga, rinnovo ') + day(u.until) + (u.invite ? ' (+ invito)' : '');
   return u.status === 'paused' ? 'Free (prova finita)' : 'Free';
 }

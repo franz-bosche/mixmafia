@@ -43,6 +43,12 @@ $('#forgot').onclick = async (e) => {
 $('#logout').onclick = async () => { await sb.auth.signOut(); localStorage.removeItem('mm_device'); location.href = '/'; };
 
 const fmt = (t) => new Date(t * 1000).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+// "senza scadenza" oppure "per 3 mesi, fino al 21 marzo 2027"
+function inviteLen(p) {
+  if (!p.inviteUntil) return 'senza scadenza';
+  const d = p.inviteDays, dur = !d ? '' : d % 365 === 0 ? (d / 365 === 1 ? '1 anno' : d / 365 + ' anni') : d % 30 === 0 && d >= 60 ? d / 30 + ' mesi' : d === 30 ? '1 mese' : d + ' giorni';
+  return (dur ? 'per ' + dur + ', ' : '') + 'fino al ' + fmt(p.inviteUntil);
+}
 const daysLeft = (t) => Math.max(0, Math.ceil((t * 1000 - Date.now()) / 864e5));
 
 function renderPlan(p) {
@@ -53,9 +59,10 @@ function renderPlan(p) {
   const btn = $('#billBtn'); btn.classList.remove('hidden'); btn.className = 'btn grad';
   let text = '', note = '';
   if (p.status === 'invite') {
-    $('#planBadge').textContent = 'Pro · invito';
-    text = p.inviteUntil ? `Hai MixMafia Pro grazie a un invito, fino al ${fmt(p.inviteUntil)}.` : 'Hai MixMafia Pro grazie a un invito, senza scadenza.';
-    btn.classList.add('hidden'); note = '';
+    $('#planBadge').textContent = 'Pro · buono';
+    text = `Buono attivo: MixMafia Pro ${inviteLen(p)}.`;
+    note = p.hasSubscription ? 'Finché il buono è attivo il tuo abbonamento è sospeso: nessun addebito.' : '';
+    btn.textContent = 'Gestisci abbonamento'; btn.dataset.a = 'portal'; btn.className = 'btn ghost';
   } else if (p.trial) {
     text = `Prova gratuita: ancora ${daysLeft(p.until)} giorni (fino al ${fmt(p.until)}). Automix, mashup e registrazione sono attivi.`;
     if (p.hasPaymentMethod) { btn.textContent = 'Gestisci abbonamento'; btn.dataset.a = 'portal'; btn.className = 'btn ghost'; note = `Dal ${fmt(p.until)} paghi 12 € al mese. Disdici quando vuoi.`; }
@@ -158,7 +165,9 @@ async function manageModal() {
     let d;
     try { d = await api('subscription', { action: 'info' }); } catch (e) { w.$('[data-body]').innerHTML = ''; return msg(w.m, e.message, true); }
     const p = d.plan; renderPlan(p);
-    const state = p.trial ? `Prova gratuita fino al ${day(p.until)}, poi 12 € al mese.`
+    const state = p.status === 'invite'
+      ? `Buono attivo${p.inviteSince ? ' dal ' + day(p.inviteSince) : ''}: MixMafia Pro ${inviteLen(p)}.` + (p.hasSubscription ? ' Intanto il rinnovo dell\'abbonamento è sospeso: niente addebiti finché dura il buono.' + (p.inviteUntil ? ' Riprende dopo il ' + day(p.inviteUntil) + ', solo se hai una carta salvata.' : '') : '')
+      : p.trial ? `Prova gratuita fino al ${day(p.until)}, poi 12 € al mese.`
       : p.cancelAtPeriodEnd ? `Disdetto: Pro resta attivo fino al ${day(p.until)}, poi torni a Free.`
       : p.status === 'past_due' ? 'L\'ultimo pagamento non è andato a buon fine: cambia la carta per non perdere Pro.'
       : p.plan === 'pro' ? `Pro attivo. Prossimo rinnovo il ${day(p.until)}: 12 €.` : 'Abbonamento non attivo.';
@@ -176,7 +185,7 @@ async function manageModal() {
           : '<p class="small">Nessuna ricevuta: la prima arriva col primo pagamento.</p>'}</div>
       <div class="mg-sec">${p.cancelAtPeriodEnd
         ? '<button class="btn grad" data-resume>Riattiva l\'abbonamento</button>'
-        : p.plan === 'pro' ? '<button class="btn ghost danger" data-cancel>Disdici abbonamento</button>' : ''}</div>
+        : p.plan === 'pro' && p.hasSubscription && p.status !== 'invite' ? '<button class="btn ghost danger" data-cancel>Disdici abbonamento</button>' : ''}</div>
       <p class="small pay-foot"><a href="#" data-portal>Altre opzioni (dati di fatturazione, partita IVA)</a></p>`;
     w.$('[data-card]').onclick = () => { w.close(); payModal(c ? 'card' : 'subscribe', () => manageModal()); };
     const cancel = w.$('[data-cancel]');
@@ -207,7 +216,7 @@ $('#codeForm').onsubmit = async (e) => {
   try {
     const p = await api('redeem', { code });
     renderPlan(p); $('#codeIn').value = '';
-    msg($('#meMsg'), 'Codice attivato: benvenuto in MixMafia Pro!');
+    msg($('#meMsg'), 'Buono attivato: MixMafia Pro ' + inviteLen(p) + '.');
   } catch (err) { msg($('#meMsg'), err.message, true); }
   b.disabled = false;
 };

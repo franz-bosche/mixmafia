@@ -16,7 +16,7 @@
     <span class="pill subtle" id="anaStatus">Analisi: inattiva</span>
     <div class="spacer"></div>
     <div class="seg" id="viewSeg"><button data-view="mix" class="on" title="Deck e mixer grandi">Mix</button><button data-view="browse" title="Libreria grande, deck ridotti">Libreria</button></div>
-    <label class="toggle" title="Allinea cue, hot cue e loop al beat"><input type="checkbox" id="quantize" checked><span class="sw"></span>Quantize</label>
+    <button id="quantize" class="qbtn on" aria-pressed="true" title="Quantize: allinea cue, hot cue e loop al beat"><span class="qled"></span>Quantize</button>
     <button id="rec" class="pill-btn" title="Registra il mix"><span class="dot"></span><span class="lbl">Rec</span></button>
     <button id="coachBtn" class="icon round-sm" title="Consigli: illumina leggermente il comando che ci starebbe adesso"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg></button>
     <button id="settingsBtn" class="icon round-sm" title="Impostazioni"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="15" height="15"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -133,10 +133,10 @@
     <button data-sec="fx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>Effetti</button>
     <button data-sec="account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Account</button>
   </nav>
-  <div class="st-main"><button class="st-close ghost" title="Chiudi">✕</button><div class="st-body"></div></div>
+  <div class="st-main"><button class="st-close xclose" title="Chiudi" aria-label="Chiudi"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5M8.5 3.5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button><div class="st-body"></div></div>
   <input type="file" id="stBgInput" accept="image/*" hidden>
 </div></div>
-<div class="overlay" id="help" hidden><div class="box">
+<div class="overlay" id="help" hidden><div class="box"><button id="helpClose" class="xclose box-x" title="Chiudi" aria-label="Chiudi"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5M8.5 3.5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
   <h2>Come si usa</h2>
   <div>1. Trascina i brani (o la cartella della chiavetta) nella libreria. Aspetta l'analisi.<br>
   2. Trascina un brano su un deck, oppure usa i pulsanti <b>A</b> / <b>B</b>.<br>
@@ -148,7 +148,7 @@
   Il pulsante <b>Libreria</b> in alto rimpicciolisce i deck per vedere più brani.<br><br>
   Tasti: <kbd>Spazio</kbd> play/pausa del deck selezionato (bordo colorato) · <kbd>Shift</kbd>+<kbd>Spazio</kbd> l'altro deck · <kbd>←</kbd> <kbd>→</kbd> scegli il deck · <kbd>A</kbd> avvia/ferma Automix · <kbd>M</kbd> mixa ora<br>
   Deck A <kbd>Z</kbd> cue <kbd>X</kbd> play <kbd>C</kbd> sync · Deck B <kbd>,</kbd> cue <kbd>.</kbd> play <kbd>-</kbd> sync · <kbd>Shift</kbd>+clic su un hot cue lo cancella · doppio clic su pitch, fader e crossfader li riporta al centro.</div>
-  <div style="margin-top:14px;text-align:right"><button id="helpClose">Ok</button></div>
+
 </div></div>
 <script id="stems-src" type="text/plain">/*__STEMS__*/</script>
 <script id="analysis-src">/*__ANALYSIS__*/</script>

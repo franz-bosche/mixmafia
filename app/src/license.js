@@ -101,9 +101,9 @@
     const days = current?.until ? Math.max(0, Math.ceil((current.until * 1000 - Date.now()) / 864e5)) : null;
     btn.textContent = !linked ? 'Accedi'
       : PLAN.tier !== 'pro' ? 'Free · Passa a Pro'
-      : current.trial ? `Pro · prova ${days} gg` : current.status === 'invite' ? 'Pro · invito' : 'Pro';
+      : current.trial ? `Pro · prova ${days} gg` : 'Pro';
     btn.title = !linked ? 'Collega MixMafia al tuo account' : 'Gestisci il tuo piano sul sito';
-    btn.style.cssText = PLAN.tier === 'pro' && linked ? 'background:linear-gradient(120deg,#3fa2ff,#a78bfa 50%,#ff7a3d);color:#fff;border-color:transparent' : '';
+    btn.style.cssText = PLAN.tier === 'pro' && linked ? 'background:linear-gradient(120deg,#3fa2ff,#a78bfa 50%,#ff7a3d) border-box;border-color:transparent;color:#fff;font-weight:650' : '';
   }
   function modal() {
     const w = document.createElement('div');

@@ -157,7 +157,7 @@ const Requests = (() => {
     const cur = onAir();
     body.innerHTML = `<div class="rq-head"><div class="rq-qr" data-rq="big" title="Mostra il QR a schermo intero">${qrSvg(S.url, 3, 2)}</div>
         <div class="rq-info"><b>${escapeHtml(S.title || 'Richieste aperte')}</b><div class="rq-url">${escapeHtml(S.url.replace(/^https?:\/\//, ''))}</div>
-        <div class="rq-btns"><button data-rq="big">Schermo intero</button><button data-rq="pause">${S.paused ? 'Riapri' : 'Pausa'}</button><button class="ghost" data-rq="close">Chiudi</button></div></div></div>
+        <div class="rq-btns"><button data-rq="big">Schermo intero</button><button data-rq="pause">${S.paused ? 'Riapri' : 'Pausa'}</button><button class="xclose" data-rq="close" title="Chiudi le richieste" aria-label="Chiudi le richieste"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3.5l5 5M8.5 3.5l-5 5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button></div></div></div>
       ${S.paused ? '<div class="hint warn">In pausa: il pubblico non può inviare nuove richieste.</div>' : ''}
       ${lastErr ? `<div class="hint warn">${escapeHtml(lastErr)}</div>` : ''}
       <div class="hint">${cur ? 'In onda: <b>' + escapeHtml(cur.title) + '</b>' : 'Nessun brano in onda: la compatibilità si calcola quando suoni un brano.'}</div>
@@ -209,7 +209,7 @@ const Requests = (() => {
   async function close() {
     if (!S) return;
     try { await call('close', { dj_key: S.dj_key }); } catch { /* già chiusa o offline: la chiudiamo comunque qui */ }
-    S = null; reqs = []; save(); stop(); render(); badge();
+    S = null; reqs = []; localStorage.removeItem(K.title); save(); stop(); render(); badge();
   }
   async function poll() {
     if (!S) return;

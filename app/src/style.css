@@ -492,3 +492,38 @@ body.layout-compact .deck .overview{height:30px}
 body.density-compact{font-size:12px}
 body.density-compact .deck .title{font-size:14px}
 body.motion-reduced *,body.motion-reduced *::before,body.motion-reduced *::after{animation:none!important;transition:none!important}
+
+/* X rossa per chiudere (stile semaforo Apple) */
+.xclose{width:24px;height:24px;padding:0;border-radius:50%;display:inline-grid;place-items:center;background:#ff5f57;border:1px solid rgba(0,0,0,.18);color:rgba(80,0,0,.75);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 2px 8px -2px rgba(255,95,87,.55)}
+.xclose svg{width:15px;height:15px}
+.xclose:hover{background:#ff6f67;color:#4a0000;border-color:rgba(0,0,0,.25)}
+.xclose:active{transform:scale(.9)}
+.st-close.xclose{position:absolute;right:16px;top:16px;width:24px;height:24px}
+/* Quantize: tasto che si accende */
+.qbtn{display:inline-flex;align-items:center;gap:8px;border-radius:99px;padding:5px 13px 5px 10px;color:var(--dim);background:var(--glass2)}
+.qbtn .qled{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.18);transition:background .25s,box-shadow .3s}
+.qbtn.on{color:#eafff5;background:rgba(52,211,153,.16);border-color:rgba(52,211,153,.55);box-shadow:0 0 18px -6px rgba(52,211,153,.8)}
+.qbtn.on .qled{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.overlay .box{position:relative}.box-x{position:absolute;right:16px;top:16px}
+/* Impostazioni: rifinitura stile iOS (gruppi, tessere, transizioni morbide) */
+.st-box{background:linear-gradient(180deg,rgba(26,28,35,.9),rgba(16,17,22,.92));border-color:rgba(255,255,255,.09);box-shadow:0 50px 120px -40px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.06)}
+.st-nav{padding:20px 12px;gap:2px}
+.st-title{font-size:13px;color:var(--dim);font-weight:600;letter-spacing:.02em;padding:0 10px 14px}
+.st-nav button{font-size:13px;padding:9px 11px;transition:background .25s var(--ease),color .25s var(--ease)}
+.st-nav button.on{background:rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.06)}
+.st-main{padding:26px 30px 30px}
+.st-body h3{font-size:20px;font-weight:650;letter-spacing:-.02em;margin-bottom:18px}
+.st-rows,.st-body>.st-row:first-of-type{border-radius:14px}
+.st-row{padding:13px 16px;background:rgba(255,255,255,.025);border-bottom:1px solid rgba(255,255,255,.05);grid-template-columns:190px minmax(0,1fr)}
+.st-body>.st-row:first-of-type{border-radius:14px 14px 0 0}
+.st-body>.st-row:last-of-type{border-radius:0 0 14px 14px;border-bottom:0}
+.st-l b{font-size:13px;font-weight:560}
+.st-sub{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint);margin:22px 4px 10px}
+.st-logo,.st-word{transition:transform .35s cubic-bezier(.34,1.4,.5,1),background .25s var(--ease),border-color .25s var(--ease),box-shadow .25s var(--ease);position:relative;background:rgba(255,255,255,.025);border-color:rgba(255,255,255,.06)}
+.st-logo:hover,.st-word:hover{transform:translateY(-2px);background:rgba(255,255,255,.05)}
+.st-logo:active,.st-word:active{transform:scale(.97)}
+.st-logo.on,.st-word.on{border-color:rgba(255,255,255,.35);background:rgba(255,255,255,.07);box-shadow:0 10px 30px -14px rgba(0,0,0,.8),inset 0 1px 0 rgba(255,255,255,.08)}
+.st-logo.on::after,.st-word.on::after{content:"";position:absolute;right:9px;top:9px;width:16px;height:16px;border-radius:50%;background:#30d158 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 8.2l2.3 2.3 4.7-4.9' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/16px no-repeat;animation:pop .35s cubic-bezier(.34,1.6,.5,1)}
+@keyframes pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+.st-pal{transition:transform .3s cubic-bezier(.34,1.4,.5,1)}.st-pal:hover{transform:scale(1.08)}
+.st-c .seg{flex-wrap:nowrap}

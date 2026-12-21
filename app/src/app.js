@@ -1713,25 +1713,23 @@ const LOGO_DEFS = (() => {
   const svg = (body, defs = '') => `<svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 150 50"><defs>${defs}</defs>${body}</svg>`;
   const ast = (cx, cy, r, sw, g) => { let s = ''; for (let k = 0; k < 3; k++) { const a = k * Math.PI / 3 + Math.PI / 2, dx = Math.cos(a) * r, dy = Math.sin(a) * r; s += `<line x1="${(cx - dx).toFixed(1)}" y1="${(cy - dy).toFixed(1)}" x2="${(cx + dx).toFixed(1)}" y2="${(cy + dy).toFixed(1)}"/>`; } return `<g stroke="url(#${g})" stroke-width="${sw}" stroke-linecap="round">${s}</g>`; };
   // pistola stilizzata spezzata a metà (la crepa è una linea del colore dello sfondo)
-  // pistola spezzata in due: la canna si stacca e cade, con il bordo frastagliato
-  const gunShape = `<path d="M0 3h34v7H0z"/><path d="M33 1h4v6h-4z"/><path d="M23 10h10l3 15H26z"/><path d="M15 10q0 7 7 6l1-6" fill="none" stroke="url(#gGun)" stroke-width="2"/>`;
-  const gun = () => `<clipPath id="gcL"><path d="M-5 -5H14L11 2 15 6 11 10 14 14V20H-5z"/></clipPath><clipPath id="gcR"><path d="M14 -5H50V40H14V14L11 10 15 6 11 2z"/></clipPath>
-    <g transform="translate(54 13) scale(1.3)" fill="url(#gGun)">
-      <g clip-path="url(#gcR)" transform="translate(2.5 0)">${gunShape}</g>
-      <g clip-path="url(#gcL)" transform="translate(-1 3) rotate(-14 13 6)">${gunShape}</g>
+  // pistola spezzata: silhouette essenziale, taglio netto in diagonale, canna che si stacca
+  const gunShape = `<path d="M0 3Q0 1 2 1H32Q34 1 34 3V8H0z"/><path d="M5 7.5h29v3.1H5z"/><path d="M23 10.4h11l2.4 11.4q.4 2.2-1.8 2.2h-5.2q-1.6 0-1.9-1.6z"/><path d="M14.5 10.4q0 5.4 5.4 5.4h3.4" fill="none" stroke="url(#gGun)" stroke-width="1.7" stroke-linecap="round"/>`;
+  const gun = () => `<clipPath id="gcL"><path d="M-6-6H17.4L13.4 30H-6z"/></clipPath><clipPath id="gcR"><path d="M19.2-6H50V30H15.2z"/></clipPath>
+    <g transform="translate(55 10) scale(1.2)" fill="url(#gGun)">
+      <g clip-path="url(#gcR)">${gunShape}</g>
+      <g clip-path="url(#gcL)" transform="translate(-2.2 -1.2) rotate(-7 16 5)">${gunShape}</g>
+      <path d="M17.6-3.4l.9-2.2M20.6-2.2l1.9-1.4M14.4 13.6l-1 1.8" stroke="#ffd66b" stroke-width="1.2" stroke-linecap="round"/>
     </g>`;
   return [
     { id: 'classic', name: 'Asterisco', street: false, svg: svg(MM(8, 42) + ast(75, 25, 15, 8, 'gC'), G('gC', '#3fa2ff', '#a78bfa', '#ff7a3d')) },
     { id: 'mono', name: 'Minimal', street: false, svg: svg(MM(10, 40, 6) + ast(75, 25, 11, 6, 'gW'), G('gW', '#fff', '#fff', '#fff')) },
-    { id: 'devil', name: 'Diavoletto', street: true, svg: svg(MM(10, 44) +
-      `<path d="M62 31L44 25M88 31L106 25" stroke="url(#gD)" stroke-width="3.2" stroke-linecap="round"/>
-       <path d="M63 17Q57 3 64 1Q64 11 69 15zM87 17Q93 3 86 1Q86 11 81 15z" fill="url(#gD)"/>
-       <circle cx="75" cy="27" r="13" fill="url(#gD)"/>
-       <path d="M67 24l6 2.6-6 1.2zM83 24l-6 2.6 6 1.2z" fill="#ffe15a"/>
-       <path d="M68.5 32.5q6.5 5 13-1" fill="none" stroke="#2a0008" stroke-width="2" stroke-linecap="round"/>
-       <path d="M74 40q3 8 10 6l1.5-3.5 2 4.5-5 .5" fill="none" stroke="url(#gD)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`,
-      G('gD', '#ff6a3d', '#ff2d4d', '#a0002a')) },
-    { id: 'guns', name: 'Armi spezzate', street: true, svg: svg(MM(8, 42) + gun(), G('gGun', '#f6f7fb', '#b9bfcc', '#ffd66b')) },
+    { id: 'devil', name: 'Diavoletto', street: true, svg: svg(MM(8, 42) +
+      `<path d="M66.5 18.5L61.5 6.5 71 15.6A12 12 0 0 1 79 15.6L88.5 6.5 83.5 18.5A12 12 0 1 1 66.5 18.5z" fill="url(#gD)"/>
+       <path d="M67.6 24.6l6 2.6-6 1.4zM82.4 24.6l-6 2.6 6 1.4z" fill="#14040a"/>
+       <path d="M69.6 32.2q5.4 4.2 10.8 0" fill="none" stroke="#14040a" stroke-width="1.9" stroke-linecap="round"/>`,
+      G('gD', '#ff7a59', '#ff2d55', '#b3002d')) },
+    { id: 'guns', name: 'Armi spezzate', street: true, svg: svg(MM(8, 42) + gun(), G('gGun', '#ffffff', '#dfe2ea', '#a9b0bf')) },
     { id: 'fedora', name: 'Il Boss', street: true, svg: svg(MM(16, 46) +
       `<path d="M42 21q33-11 66 0q-33 8-66 0z" fill="#16181f" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
        <path d="M55 19q2-17 20-15 18-2 20 15q-20 4-40 0z" fill="#16181f" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/>
@@ -1762,7 +1760,7 @@ const DECK_PALETTES = [
 ];
 const BG_THEMES = [
   { id: 'night', name: 'Notte' }, { id: 'graphite', name: 'Grafite' }, { id: 'aurora', name: 'Aurora' },
-  { id: 'club', name: 'Club' }, { id: 'black', name: 'Nero puro' }, { id: 'image', name: 'Immagine' },
+  { id: 'club', name: 'Club' }, { id: 'black', name: 'Nero' }, { id: 'image', name: 'Immagine' },
 ];
 
 const Settings = {
@@ -2188,6 +2186,7 @@ function init() {
   $('#amLearnInfo').onclick = (e) => { e.preventDefault(); if (!SetMemory.data.n) return; const n = Date.now(); if (n - (SetMemory._rc || 0) < 3000) { SetMemory._rc = 0; SetMemory.reset(); } else { SetMemory._rc = n; toast('Clicca di nuovo per dimenticare lo stile imparato'); } };
   for (const b of $$('.livemash')) b.onclick = () => LiveMash.toggle();
   Settings.init();
+  { const q = $('#quantize'), setQ = (on) => { q.checked = on; q.classList.toggle('on', on); q.setAttribute('aria-pressed', on); localStorage.setItem('mmQuantize', on ? '1' : '0'); }; setQ(localStorage.getItem('mmQuantize') !== '0'); q.onclick = () => setQ(!q.checked); }
   $('#coachBtn').classList.toggle('on', Coach.on); $('#coachBtn').onclick = () => Coach.toggle();
   $('#helpClose').onclick = () => $('#help').hidden = true;
   document.addEventListener('keydown', (e) => {

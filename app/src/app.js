@@ -1111,7 +1111,7 @@ const RANDOM_POOLS = {
 // tolti per 1-4 battute e nuovo pieno sull'1 della frase ("Taglio sul drop"), ~15% = 1 beat di silenzio prima del drop,
 // filtri e blend lunghi rari, effetti "da computer" quasi mai.
 const FAST_POOLS = {
-  near: ['slam', 'slam', 'slam', 'slam', 'slam', 'silence', 'silence', 'filter', 'bassswap', 'echo', 'eqblend', 'looproll', 'backspin', 'vocalswap'],
+  near: ['slam', 'slam', 'slam', 'slam', 'slam', 'silence', 'silence', 'looproll', 'looproll', 'filter', 'bassswap', 'echo', 'eqblend', 'backspin', 'vocalswap'],
   mid: ['slam', 'silence', 'echo', 'looproll', 'backspin', 'brake', 'scratch', 'roll'],
   far: ['silence', 'slam', 'echo', 'brake', 'backspin', 'scratch', 'tapestop']
 };
@@ -1167,6 +1167,19 @@ const Automix = {
     if (mode !== 'down' && step < -0.015) f *= 0.8;
     return f;
   },
+  // "mood" del brano dalla wave già analizzata: quanto sono pieni bassi, medi e alti dopo l'intro (bassi lunghi o secchi,
+  // hi-hat fitti o radi). Nel set di riferimento brani vicini hanno mood più simili del caso (p < 0,001): cambi graduali.
+  moodOf(a) {
+    if (a._mood !== undefined) return a._mood;
+    const w = a.wave; if (!w || !w.low || !w.low.length) return (a._mood = null);
+    const fps = w.fps || 100, i0 = Math.min(w.low.length - 1, Math.max(0, Math.round((a.firstBeat + (a.introEnd || 0) * a.beatLen) * fps)));
+    const m = (arr) => { let s = 0, n = 0; for (let i = i0; i < arr.length; i += 4) { s += arr[i]; n++; } return n ? s / n / 255 : 0; };
+    return (a._mood = [m(w.low), m(w.mid), m(w.high)]);
+  },
+  moodFit(a, b) {
+    const x = this.moodOf(a), y = this.moodOf(b); if (!x || !y) return 0.5;
+    return 1 - Math.min(1, Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) / 0.3);
+  },
   pairScore(cur, t, step, modeOver) {
     const cv = trackView(cur), c = compat(cv, trackView(t));
     const mode = modeOver || ($('#amEnergy') || { value: 'keep' }).value;
@@ -1174,7 +1187,7 @@ const Automix = {
     const want = mode === 'up' ? 1 : mode === 'down' ? -1 : mode === 'wave' ? ((step % 6) < 3 ? 1 : -1) : 0;
     const eFit = 1 - Math.min(1, Math.abs(de - want) / 3);
     // nel set di riferimento conta prima il tempo, poi la tonalità (uguale o vicina, ma non obbligatoria)
-    return 0.35 * c.key.s + 0.5 * this.tempoFit(cur, t, mode) + 0.15 * eFit;
+    return 0.3 * c.key.s + 0.45 * this.tempoFit(cur, t, mode) + 0.1 * eFit + 0.15 * this.moodFit(cur.a, t.a);
   },
   // come una coda di Spotify: uno a caso tra i 5 più adatti (BPM simile prima di tutto)
   pickNext(cur, exclude, pool) {
@@ -1349,7 +1362,7 @@ const Automix = {
     // per sapere quanta "rincorsa" serve si sceglie lo stile su una stima, poi si conferma sul punto scelto
     let style = this.chooseStyle(sel, diff, false, iFull, sctx);
     const fxInfo = () => fxById(style);
-    const leadBeats = () => { const f = fxInfo(); if (f.kind === 'blend') return diff < 0.005 ? 0 : 16; if (style === 'looproll') return diff <= 0.2 && diff >= 0.005 ? 8 : 0; if (style === 'slam') return 20; return f.beats + 4; };
+    const leadBeats = () => { const f = fxInfo(); if (f.kind === 'blend') return diff < 0.005 ? 0 : 16; if (style === 'looproll') return pace === 'fast' || (diff <= 0.2 && diff >= 0.005) ? 8 : 0; if (style === 'slam') return 20; return f.beats + 4; };
     const Lsel = this.L, autoL = Lsel === 'auto' ? this.autoLen(O, I, { drop, keyS: kr.s, diff, pace }) : null;
     let L = fxInfo().kind === 'blend' ? (autoL || (pace === 'fast' ? Math.min(Lsel, 16) : Lsel)) : 0;
     let minStart = curBeat + leadBeats() + 4;
@@ -1430,6 +1443,7 @@ const Automix = {
     // "Taglio sul drop" come nel set di riferimento: il vecchio perde i bassi per le ultime 1, 2 o 4 battute della frase
     // (misurato: ~45% 1 battuta, ~35% 2, ~20% 4) e il nuovo entra pieno sull'1. Se i BPM sono vicini (entro il 6%) il vecchio
     // nelle 16 beat prima "spinge" il pitch fino al BPM del nuovo, così il drop parte già al tempo giusto (al BPM originale del nuovo).
+    if (style === 'looproll' && pace === 'fast' && !ib) R = Math.max(R, 8);
     if (style === 'slam' && !ib) {
       const KILL = [4, 4, 4, 4, 8, 8, 8, 16, 16];
       E = mode === 'now' ? 4 : KILL[((O.track ? O.track.id : 0) * 31 + (I.track ? I.track.id : 0) * 17) % KILL.length];
@@ -1648,8 +1662,21 @@ const Automix = {
     let tStart, tail = 0;
     switch (p.style) {
       case 'looproll': {
-        // rincorsa breve (8 beat) verso il BPM del nuovo, poi loop 4 beat ×2 e 2 beat ×2 al tempo del nuovo
         const tm = this.rampOut(O, tPrep, p.R, p.R ? p.rO : r0);
+        if (p.pace === 'fast') {
+          // set veloce (come nel set di riferimento): l'ultima battuta della frase del vecchio diventa un loop corto,
+          // 2 beat e poi 1 beat ×2, coi bassi via e il passa-alto che sale; il nuovo entra pieno sull'1 della frase
+          const rate = O.a.beatLen / u, bdo = O.a.beatLen / (p.R ? p.rO : r0), tL = Math.max(now + 0.02, tm - 4 * bdo);
+          cutO(tL, 0.005);
+          let t = tL;
+          for (const [len, times, from] of [[2, 1, 4], [1, 2, 3]]) { const P = O.posOfBeat(p.m - from); for (let i = 0; i < times; i++) { src(O.buffer, t, P, rate, t + len * u); t += len * u; } }
+          tStart = t;
+          co.fxHP.frequency.setValueAtTime(120, tL); co.fxHP.frequency.exponentialRampToValueAtTime(700, tStart);
+          co.fxIn.gain.setValueAtTime(1, tStart - 0.01); co.fxIn.gain.linearRampToValueAtTime(0, tStart);
+          playI(tStart, p.inBeat); ci.autoGain.gain.setValueAtTime(1, tStart); bassIn(tStart);
+          break;
+        }
+        // rincorsa breve (8 beat) verso il BPM del nuovo, poi loop 4 beat ×2 e 2 beat ×2 al tempo del nuovo
         const rate = O.a.beatLen / u; // i loop suonano già al tempo del nuovo brano
         cutO(tm, 0.005);
         let t = tm;

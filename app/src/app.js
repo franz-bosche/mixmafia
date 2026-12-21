@@ -929,8 +929,8 @@ function libFiltered() {
   if (view === 'A' || view === 'B') {
     const d = decks[view];
     if (d && d.track && d.track.a) {
-      const bv = trackView(d.track);
-      const sc = new Map(arr.filter(t => t.a && t !== d.track).map(t => [t.id, compat(bv, trackView(t)).score]));
+      // consigli per il prossimo brano: stesso punteggio della coda Automix (tempo che sale a piccoli passi, tonalità, energia)
+      const sc = new Map(arr.filter(t => t.a && t !== d.track).map(t => [t.id, Automix.pairScore(d.track, t, 0)]));
       arr = arr.filter(t => sc.has(t.id));
       if (!q && lib.sort.k === 'idx') return arr.sort((x, y) => sc.get(y.id) - sc.get(x.id));
     } else arr = [];
@@ -1106,9 +1106,12 @@ const RANDOM_POOLS = {
   mid: ['looproll', 'looproll', 'echo', 'brake', 'scratch', 'roll', 'tapestop', 'reverb'],                      // 8-20%
   far: ['brake', 'scratch', 'backspin', 'echo', 'tapestop', 'roll', 'reverb', 'brake', 'scratch', 'silence', 'slam']               // oltre il 20%
 };
-// set "veloce" (trap, reggaeton, hip hop): come nei set latini/open format, tagli corti e drop secchi, blend brevi
+// set "veloce" (trap, reggaeton, hip hop): come nei set latini/open format, tagli corti e drop secchi, blend brevi.
+// Pesi presi dal set di riferimento (Maloney, hip hop/baile funk, misurato sul segnale): ~55% dei cambi = bassi del vecchio
+// tolti per 1-4 battute e nuovo pieno sull'1 della frase ("Taglio sul drop"), ~15% = 1 beat di silenzio prima del drop,
+// filtri e blend lunghi rari, effetti "da computer" quasi mai.
 const FAST_POOLS = {
-  near: ['slam', 'slam', 'silence', 'echo', 'filter', 'bassswap', 'eqblend', 'looproll', 'backspin', 'roll', 'vocalswap'],
+  near: ['slam', 'slam', 'slam', 'slam', 'slam', 'silence', 'silence', 'filter', 'bassswap', 'echo', 'eqblend', 'looproll', 'backspin', 'vocalswap'],
   mid: ['slam', 'silence', 'echo', 'looproll', 'backspin', 'brake', 'scratch', 'roll'],
   far: ['silence', 'slam', 'echo', 'brake', 'backspin', 'scratch', 'tapestop']
 };
@@ -1139,7 +1142,8 @@ const Automix = {
   autoLen(O, I, p) {
     const a = O.a, b = I.a, drop = p.drop;
     let L = p.keyS >= 0.8 && p.diff <= 0.03 ? 32 : p.keyS >= 0.4 && p.diff <= 0.06 ? 16 : 8;
-    if (p.pace === 'fast') L = Math.min(L, 16);
+    // set veloce: cambi corti come nel set di riferimento (blend lunghi rari): 16 beat solo se tutto combacia, altrimenti 8
+    if (p.pace === 'fast') L = p.keyS >= 0.8 && p.diff <= 0.03 ? Math.min(L, 16) : 8;
     const intro = drop - b.mixIn; // il blend ideale finisce sul drop del nuovo: serve intro sufficiente
     while (L > 8 && intro < L) L /= 2;
     return L;
@@ -1149,13 +1153,28 @@ const Automix = {
   remove(i) { this.queue.splice(i, 1); this.renderQueue(); },
   move(i, d) { const j = i + d; if (j < 0 || j >= this.queue.length) return; [this.queue[i], this.queue[j]] = [this.queue[j], this.queue[i]]; this.renderQueue(); },
   clear() { this.queue = []; this.renderQueue(); },
-  pairScore(cur, t, step) {
+  // quanto "t" sta bene dopo "cur" (coda Automix, consigli in libreria). Il tempo segue il set di riferimento (Maloney):
+  // resta fermo a lungo o SALE a piccoli passi (+1…+3% a cambio, mai giù), il salto grosso solo a metà/doppio tempo quando
+  // si è già in alto (194 → 102). Modalità "Scala BPM" = quella curva; nelle altre il tempo vicino conta, ma scendere pesa un po'.
+  tempoFit(cur, t, mode) {
+    const cb = trackBpm(cur), tr = bestTempoRatio(trackBpm(t), cb), step = tr.r - 1; // > 0: il nuovo è più veloce
+    if (mode === 'climb') {
+      let f = step < -0.01 ? 0.3 * Math.max(0, 1 + (step + 0.01) / 0.04) : Math.exp(-(((step - 0.02) / 0.025) ** 2));
+      if (tr.mult !== 1 && cb < 150) f *= 0.3; // metà/doppio tempo: solo in cima alla scala
+      return f;
+    }
+    let f = Math.max(0, 1 - Math.abs(step) / 0.25);
+    if (mode !== 'down' && step < -0.015) f *= 0.8;
+    return f;
+  },
+  pairScore(cur, t, step, modeOver) {
     const cv = trackView(cur), c = compat(cv, trackView(t));
-    const mode = $('#amEnergy').value;
+    const mode = modeOver || ($('#amEnergy') || { value: 'keep' }).value;
     const de = t.a.energy - cv.energy;
     const want = mode === 'up' ? 1 : mode === 'down' ? -1 : mode === 'wave' ? ((step % 6) < 3 ? 1 : -1) : 0;
     const eFit = 1 - Math.min(1, Math.abs(de - want) / 3);
-    return 0.4 * c.key.s + 0.45 * Math.max(0, 1 - c.bpmDiff / 0.25) + 0.15 * eFit;
+    // nel set di riferimento conta prima il tempo, poi la tonalità (uguale o vicina, ma non obbligatoria)
+    return 0.35 * c.key.s + 0.5 * this.tempoFit(cur, t, mode) + 0.15 * eFit;
   },
   // come una coda di Spotify: uno a caso tra i 5 più adatti (BPM simile prima di tutto)
   pickNext(cur, exclude, pool) {
@@ -1164,9 +1183,12 @@ const Automix = {
     if (!cands.length) return null;
     if (!cur || !cur.a) return cands[Math.floor(Math.random() * cands.length)];
     // prima i brani con BPM simile (entro l'8%, anche metà/doppio), poi il resto
-    const near = cands.filter(t => Math.abs(bestTempoRatio(trackBpm(t), trackBpm(cur)).r - 1) <= 0.08);
+    const climb = ($('#amEnergy') || {}).value === 'climb';
+    const near = cands.filter(t => { const r = bestTempoRatio(trackBpm(t), trackBpm(cur)).r - 1; return climb ? r >= -0.01 && r <= 0.06 : Math.abs(r) <= 0.08; });
     if (near.length >= 1) cands = near;
-    const sc = cands.map(t => ({ t, s: this.pairScore(cur, t, 0) })).sort((x, y) => y.s - x.s).slice(0, 5);
+    // scala finita (nessun brano un filo più veloce): si riparte dal tempo più vicino, come un DJ che "resetta" la scala
+    const sm = climb && !near.length ? 'keep' : null;
+    const sc = cands.map(t => ({ t, s: this.pairScore(cur, t, 0, sm) })).sort((x, y) => y.s - x.s).slice(0, 5);
     const tot = sc.reduce((a, x) => a + x.s * x.s, 0); let r = Math.random() * tot;
     for (const x of sc) { r -= x.s * x.s; if (r <= 0) return x.t; }
     return sc[0].t;
@@ -1327,7 +1349,7 @@ const Automix = {
     // per sapere quanta "rincorsa" serve si sceglie lo stile su una stima, poi si conferma sul punto scelto
     let style = this.chooseStyle(sel, diff, false, iFull, sctx);
     const fxInfo = () => fxById(style);
-    const leadBeats = () => { const f = fxInfo(); if (f.kind === 'blend') return diff < 0.005 ? 0 : 16; if (style === 'looproll') return diff <= 0.2 && diff >= 0.005 ? 8 : 0; return f.beats + 4; };
+    const leadBeats = () => { const f = fxInfo(); if (f.kind === 'blend') return diff < 0.005 ? 0 : 16; if (style === 'looproll') return diff <= 0.2 && diff >= 0.005 ? 8 : 0; if (style === 'slam') return 20; return f.beats + 4; };
     const Lsel = this.L, autoL = Lsel === 'auto' ? this.autoLen(O, I, { drop, keyS: kr.s, diff, pace }) : null;
     let L = fxInfo().kind === 'blend' ? (autoL || (pace === 'fast' ? Math.min(Lsel, 16) : Lsel)) : 0;
     let minStart = curBeat + leadBeats() + 4;
@@ -1404,7 +1426,17 @@ const Automix = {
       ib = { D, matched, need };
       if (mode !== 'now') where = (where || '') + ' · intro fusa';
     }
-    return { m, L, R, E: f.kind === 'fx' ? f.beats : 0,
+    let E = f.kind === 'fx' ? f.beats : 0;
+    // "Taglio sul drop" come nel set di riferimento: il vecchio perde i bassi per le ultime 1, 2 o 4 battute della frase
+    // (misurato: ~45% 1 battuta, ~35% 2, ~20% 4) e il nuovo entra pieno sull'1. Se i BPM sono vicini (entro il 6%) il vecchio
+    // nelle 16 beat prima "spinge" il pitch fino al BPM del nuovo, così il drop parte già al tempo giusto (al BPM originale del nuovo).
+    if (style === 'slam' && !ib) {
+      const KILL = [4, 4, 4, 4, 8, 8, 8, 16, 16];
+      E = mode === 'now' ? 4 : KILL[((O.track ? O.track.id : 0) * 31 + (I.track ? I.track.id : 0) * 17) % KILL.length];
+      R = diff >= 0.005 && diff <= 0.06 ? 16 : 0;
+      if (mode !== 'now' && where) where += E >= 16 ? ' · bassi via 4 battute' : E >= 8 ? ' · bassi via 2 battute' : ' · bassi via 1 battuta';
+    }
+    return { m, L, R, E,
       inBeat, rO, mult: t.mult, oBpm, iBpm: b.bpm, diff, style, kind: f.kind, where, keyLabel: kr.label, mode, sel, ib, pace, drop };
   },
   mixNow() {
@@ -1678,10 +1710,14 @@ const Automix = {
         cutO(tStart, bd); preIn(tStart); break;
       }
       case 'slam': {
-        // taglio secco sul primo beat della frase: il nuovo parte già pieno sul drop, un filo di riverbero fa da colla
-        tStart = tPrep;
-        co.revSend.gain.setValueAtTime(0, Math.max(now, tStart - bd)); co.revSend.gain.linearRampToValueAtTime(0.5, tStart);
-        cutO(tStart, 0.012); co.revSend.gain.setValueAtTime(0.5, tStart); co.revSend.gain.linearRampToValueAtTime(0, tStart + 0.04);
+        // taglio secco sul primo beat della frase: il nuovo parte già pieno sul drop. Prima (stile set di riferimento) il vecchio
+        // perde i bassi per p.E beat, con lo scatto sul beat; se serve il pitch del vecchio sale al BPM del nuovo nelle ultime 16 beat
+        const pre = Math.max(0, p.m - this.prepBeat(p));
+        tStart = p.R ? this.rampOut(O, tPrep, pre, p.rO) : tPrep + pre * bd;
+        const bdK = O.a.beatLen / (p.R ? p.rO : r0), tK = tStart - Math.min(p.E || 0, pre) * bdK;
+        if (p.E && tK > now) { co.autoLow.gain.setValueAtTime(0, Math.max(now, tK - 0.012)); co.autoLow.gain.linearRampToValueAtTime(-40, tK + 0.008); }
+        co.revSend.gain.setValueAtTime(0, Math.max(now, tStart - bdK)); co.revSend.gain.linearRampToValueAtTime(0.3, tStart);
+        cutO(tStart, 0.012); co.revSend.gain.setValueAtTime(0.3, tStart); co.revSend.gain.linearRampToValueAtTime(0, tStart + 0.04);
         playI(tStart, p.inBeat); ci.autoGain.gain.setValueAtTime(1, tStart); bassIn(tStart);
         tail = 3; break;
       }

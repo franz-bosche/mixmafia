@@ -11,7 +11,8 @@
 </head><body class="landing">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
-    <linearGradient id="mmG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3fa2ff"/><stop offset=".5" stop-color="#a78bfa"/><stop offset="1" stop-color="#ff7a3d"/></linearGradient>
+    <linearGradient id="mmG" gradientUnits="userSpaceOnUse" x1="-40" y1="-40" x2="40" y2="40"><stop offset="0" stop-color="#3fa2ff"/><stop offset=".5" stop-color="#a78bfa"/><stop offset="1" stop-color="#ff7a3d"/></linearGradient>
+    <g id="mmA" stroke-width="12" stroke-linecap="round"><line x1="0" y1="-40" x2="0" y2="40"/><line x1="-34.6" y1="-20" x2="34.6" y2="20"/><line x1="-34.6" y1="20" x2="34.6" y2="-20"/></g>
     <linearGradient id="mmR" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a3d"/><stop offset="1" stop-color="#ff2d4d"/></linearGradient>
   </defs>
 </svg>
@@ -28,8 +29,9 @@
 
 <main>
   <section class="hero wrap">
+    <svg class="ast s6" viewBox="-50 -50 100 100" aria-hidden="true"><use href="#mmA"/></svg>
     <div class="hero-copy">
-      <h1 class="display"><span class="l1">Non è</span><span class="l2">per tutti.</span></h1>
+      <h1 class="display"><span class="l1">Non è</span><span class="l2">per tutti<i class="dot">.</i></span></h1>
       <p class="lede">MixMafia è il software DJ che studia i tuoi brani prima di te, entra sul drop al momento giusto e impara come mixi tu. Quando ti allontani dalla consolle, continua a suonare con il tuo stile.</p>
       <div class="cta">
         <a class="btn grad" href="/account?signup=1">Prova Pro gratis per 30 giorni</a>
@@ -39,27 +41,10 @@
     </div>
 
     <figure class="hero-art" aria-hidden="true">
-      <svg class="devil" viewBox="0 0 240 250">
-        <g class="horns" fill="url(#mmR)">
-          <path d="M74 66C46 44 44 16 60 2c0 24 12 38 32 50z"/>
-          <path d="M166 66c28-22 30-50 14-64 0 24-12 38-32 50z"/>
-        </g>
-        <path class="tail" d="M176 176c34 14 44 38 30 56-6 8-2 14 8 14" fill="none" stroke="url(#mmG)" stroke-width="6" stroke-linecap="round"/>
-        <path class="tail-tip" d="M206 238l18 2-8 14z" fill="#ff7a3d"/>
-        <circle cx="120" cy="122" r="70" fill="#12151d" stroke="url(#mmG)" stroke-width="6"/>
-        <path d="M44 128a76 76 0 0 1 152 0" fill="none" stroke="#eef0f6" stroke-width="8" stroke-linecap="round"/>
-        <rect x="30" y="112" width="22" height="44" rx="10" fill="#eef0f6"/>
-        <rect x="188" y="112" width="22" height="44" rx="10" fill="#eef0f6"/>
-        <g class="eyes" fill="#ffe15a">
-          <path d="M80 108l30 13-28 6z"/>
-          <path d="M160 108l-30 13 28 6z"/>
-        </g>
-        <path d="M86 152q34 30 68-4" fill="none" stroke="#eef0f6" stroke-width="6" stroke-linecap="round"/>
-        <path d="M132 160l7 13 6-16z" fill="#eef0f6"/>
-      </svg>
+      <svg class="ast big" viewBox="-50 -50 100 100"><g stroke="url(#mmG)" stroke-width="13" stroke-linecap="round"><line x1="0" y1="-40" x2="0" y2="40"/><line x1="-34.6" y1="-20" x2="34.6" y2="20"/><line x1="-34.6" y1="20" x2="34.6" y2="-20"/></g></svg>
 
       <div class="mixer">
-        <div class="hud"><span class="hud-a">A</span><span class="hud-txt" data-hud>drop tra 8 beat</span><span class="hud-b">B</span></div>
+        <div class="hud"><span class="rec" title="In onda"></span><span class="hud-a">A</span><span class="hud-txt" data-hud>drop tra 8 beat</span><span class="hud-b">B</span></div>
         <div class="wave wa" data-wave="a"></div>
         <div class="wave wb" data-wave="b"></div>
         <div class="xf"><i></i></div>
@@ -72,6 +57,7 @@
   </div>
 
   <section id="cosa-fa" class="what wrap">
+    <svg class="ast s1" viewBox="-50 -50 100 100" aria-hidden="true"><use href="#mmA"/></svg><svg class="ast s2" viewBox="-50 -50 100 100" aria-hidden="true"><use href="#mmA"/></svg>
     <h2 class="display sm">Cosa fa, senza giri di parole.</h2>
     <div class="rows">
       <article class="row-f">
@@ -102,12 +88,8 @@
   </section>
 
   <section class="unique wrap">
+    <svg class="ast s3" viewBox="-50 -50 100 100" aria-hidden="true"><use href="#mmA"/></svg>
     <div class="vault">
-      <svg class="peek" viewBox="0 0 140 64" aria-hidden="true">
-        <path d="M34 40C18 28 16 12 26 2c0 14 8 22 20 28zM106 40c16-12 18-28 8-38 0 14-8 22-20 28z" fill="url(#mmR)"/>
-        <path d="M22 64a48 40 0 0 1 96 0z" fill="#12151d" stroke="url(#mmG)" stroke-width="4"/>
-        <g class="eyes" fill="#ffe15a"><path d="M44 46l18 7-17 4z"/><path d="M96 46l-18 7 17 4z"/></g>
-      </svg>
       <h2 class="display sm">Quello che gli altri non hanno.</h2>
       <div class="secrets">
         <div>
@@ -127,6 +109,7 @@
   </section>
 
   <section id="prezzi" class="plans wrap">
+    <svg class="ast s4" viewBox="-50 -50 100 100" aria-hidden="true"><use href="#mmA"/></svg><svg class="ast s5" viewBox="-50 -50 100 100" aria-hidden="true"><use href="#mmA"/></svg>
     <h2 class="display sm">Due piani. Nessuna fregatura.</h2>
     <div class="plan-grid">
       <div class="plan">

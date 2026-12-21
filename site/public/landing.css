@@ -115,3 +115,30 @@ body.landing::before{content:"";position:fixed;inset:0;pointer-events:none;z-ind
 .landing .hero p.lede{margin:30px 0}
 @media (max-width:520px){.hero h1{font-size:23vw}}
 .top .name{font-weight:700;font-size:17px;letter-spacing:.1px}
+
+/* v2: niente diavoletti. Asterischi del logo sparsi e qualche dettaglio rosso */
+.hero,.what,.unique,.plans{position:relative}
+.ast.big{width:min(70%,280px);height:auto;margin-bottom:18px;animation:spin 40s linear infinite;filter:drop-shadow(0 20px 60px rgba(167,139,250,.25))}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ast[class*=" s"]{position:absolute;pointer-events:none;height:auto;z-index:0}
+.ast[class*=" s"] g,.ast use{stroke:url(#mmG)}
+#mmA{stroke:url(#mmG)}
+.ast.s1{width:46px;top:70px;right:6%;opacity:.5;transform:rotate(12deg)}
+.ast.s2{width:18px;top:300px;left:-6px;opacity:.35}
+.ast.s3{width:30px;top:40px;right:3%;opacity:.55;transform:rotate(-20deg);z-index:2;stroke:#ff2d4d}
+.ast.s3 use{stroke:#ff2d4d}
+.ast.s4{width:64px;top:80px;right:12%;opacity:.22;transform:rotate(30deg)}
+.ast.s5{width:22px;bottom:40px;right:40%;opacity:.4}
+.ast.s5 use{stroke:#ff2d4d}
+.ast.s6{width:24px;top:20px;left:46%;opacity:.35;transform:rotate(18deg)}
+.what>*:not(.ast),.unique>*:not(.ast),.plans>*:not(.ast){position:relative;z-index:1}
+.hero h1 .dot{font-style:normal;color:#ff2d4d;-webkit-text-fill-color:#ff2d4d}
+.rec{width:8px;height:8px;border-radius:50%;background:#ff2d4d;box-shadow:0 0 10px #ff2d4d;animation:rec 1.6s ease-in-out infinite}
+@keyframes rec{50%{opacity:.35}}
+.row-f:hover h3{background:none;color:#ff2d4d;-webkit-text-fill-color:#ff2d4d}
+.vault{border-color:rgba(255,45,77,.3)}
+.track b:nth-of-type(3n){background:none;color:#ff2d4d;-webkit-text-fill-color:#ff2d4d}
+.plan.pro .price small{color:#ff6b7f}
+@media (max-width:900px){.ast.big{width:110px;margin:0}.ast.s1,.ast.s4{display:none}}
+@media (max-width:520px){.ast.big{width:120px}}
+@media (prefers-reduced-motion:reduce){.ast.big,.rec{animation:none!important}}

@@ -147,6 +147,16 @@ var DJAnalysis = (function () {
     };
   }
 
+  // autocorrelazione (media per campione) fino a maxLag, con la FFT
+  function autocorr(x, maxLag) {
+    const n = x.length; let N = 1; while (N < n + maxLag + 1) N *= 2;
+    const re = new Float64Array(N), im = new Float64Array(N); re.set(x); fft(re, im);
+    for (let i = 0; i < N; i++) { re[i] = re[i] * re[i] + im[i] * im[i]; im[i] = 0; }
+    fft(re, im); const out = new Float64Array(maxLag + 1);
+    for (let L = 0; L <= maxLag; L++) out[L] = re[L] / N / (n - L);
+    return out;
+  }
+
   // ---------- Analisi principale ----------
   function analyze(mono, srIn, opts) {
     opts = opts || {};
@@ -216,11 +226,7 @@ var DJAnalysis = (function () {
     // creano periodicità finte a 3/4 o 2/3 del beat: dembow del reggaeton, trap a mezzo tempo). Pettine su 4 multipli
     // del beat: il beat vero ha onset forti a 1, 2, 3 e 4 beat di distanza, le suddivisioni no.
     const lagMin = Math.floor(fps * 60 / 220), lagMax = Math.ceil(fps * 60 / 55);
-    const ac = new Float64Array(lagMax * 4 + 2);
-    for (let L = lagMin; L < ac.length && L < nFrames; L++) {
-      let s = 0; for (let i = 0; i + L < nFrames; i++) s += oc[i] * oc[i + L];
-      ac[L] = s / (nFrames - L);
-    }
+    const ac = autocorr(oc, Math.min(nFrames - 1, lagMax * 4 + 1));
     const acAt = (x) => { const a = Math.floor(x), f = x - a; return (ac[a] || 0) * (1 - f) + (ac[a + 1] || 0) * f; };
     let bestL = lagMin, bestS = -1;
     for (let L = lagMin; L <= lagMax; L++) {
@@ -259,35 +265,42 @@ var DJAnalysis = (function () {
         const v = sc(L); if (v > sc(L - 1) && v >= sc(L + 1)) peaks.push([v, 60 * fps / L]);
       }
       peaks.sort((a, b) => b[0] - a[0]); for (const p of peaks.slice(0, 4)) addC(p[1]); }
-    const candMag = (c) => { let m = { bpm: c, mag: -1 };
-      for (let b = c * 0.975; b <= c * 1.025; b += 0.08) { const r = tempoMag(b, oc); if (r.mag > m.mag) m = { bpm: b, mag: r.mag }; }
-      // armoniche: il beat vero ha anche gli ottavi (2x) e i sedicesimi (4x) e la mezza battuta (x/2) allineati;
-      // un rapporto spurio (7/8, 4/3...) no
-      m.h = m.mag + tempoMag(m.bpm * 2, oc).mag + 0.5 * tempoMag(m.bpm * 4, oc).mag + 0.5 * tempoMag(m.bpm / 2, oc).mag;
-      return m; };
-    let pick = null;
+    // la battuta si ripete: un picco a 4 beat esatti di un tempo sbagliato (3/2, 7/4, 13/8 con hi-hat e 808 fitti) non c'è.
+    // Dai ritardi più forti fra 1,5 e 6 secondi (una o due battute) arrivano altri candidati.
+    let mean = 0; for (let i = 0; i < nFrames; i++) mean += oc[i]; mean /= nFrames;
+    let e0 = 0; for (let i = 0; i < nFrames; i++) e0 += (oc[i] - mean) * (oc[i] - mean); e0 = e0 / nFrames || 1;
+    const nz = (L) => (L > 0 && L < nFrames ? (acLong[L] - mean * mean) / e0 : 0);
+    const acLong = autocorr(oc, Math.min(nFrames - 1, Math.ceil(fps * 60 / minBpm * 8 * 1.02) + 4));
+    { const pk = [], hi = Math.min(acLong.length - 2, Math.round(fps * 6));
+      for (let L = Math.round(fps * 1.5); L < hi; L++) if (acLong[L] >= acLong[L - 1] && acLong[L] > acLong[L + 1]) pk.push([acLong[L], L]);
+      pk.sort((a, b) => b[0] - a[0]); for (const x of pk.slice(0, 8)) addC(240 * fps / x[1]); }
+    const rep = (x) => { const w = Math.max(1.5, x * 0.004); let v = 0; for (let L = Math.floor(x - w); L <= Math.ceil(x + w); L++) if (L < acLong.length) v = Math.max(v, nz(L)); return v; };
+    // spettro del segnale di onset: forza del beat, degli ottavi (2x), dei sedicesimi (4x) e della mezza battuta (x/2)
+    let NS = 1 << 18; while (NS < nFrames * 2) NS *= 2;
+    const Sr = new Float64Array(NS), Si = new Float64Array(NS); for (let i = 0; i < nFrames; i++) Sr[i] = oc[i] - mean;
+    fft(Sr, Si);
+    const specAt = (b) => { const x = b / 60 / fps * NS, k = Math.floor(x), f = x - k; if (k + 1 >= NS / 2) return 0; return Math.hypot(Sr[k], Si[k]) * (1 - f) + Math.hypot(Sr[k + 1], Si[k + 1]) * f; };
+    const harm = (b) => specAt(b) + specAt(2 * b) + 0.5 * specAt(4 * b) + 0.5 * specAt(b / 2);
+    let pick = null, top = 0; const opt = [];
     for (const c of cands) {
-      const m = candMag(c);
-      m.score = m.h * Math.exp(-0.5 * Math.pow(Math.log2(m.bpm / 115) / 1.5, 2));
+      const m = { bpm: c, h: -1 };
+      for (let b = c * 0.985; b <= c * 1.015; b += 0.02) { const h = harm(b); if (h > m.h) { m.h = h; m.bpm = b; } }
+      m.h *= Math.exp(-0.5 * Math.pow(Math.log2(m.bpm / 115) / 1.5, 2)); top = Math.max(top, m.h); opt.push(m);
+    }
+    for (const m of opt) {
+      const T = fps * 60 / m.bpm; m.score = m.h / (top || 1) + 2 * rep(4 * T) + 2 * rep(8 * T);
       if (!pick || m.score > pick.score) pick = m;
     }
     bpm0 = pick.bpm;
-    // ricerca a due livelli (più ampia per correggere il grezzo, poi fine)
+    // valore fine: si usano anche ottavi e sedicesimi, che restano chiari quando il kick non è su ogni beat
+    const fine = (b) => tempoMag(b, oc).mag + tempoMag(2 * b, oc).mag + 0.5 * tempoMag(4 * b, oc).mag;
     let best = { bpm: bpm0, mag: -1, phase: 0 };
-    for (let b = bpm0 * 0.99; b <= bpm0 * 1.01; b += 0.02) {
-      const r = tempoMag(b, oc); if (r.mag > best.mag) best = { bpm: b, mag: r.mag, phase: r.phase };
-    }
-    const c0 = best.bpm;
-    for (let b = c0 - 0.04; b <= c0 + 0.04; b += 0.005) {
-      const r = tempoMag(b, oc); if (r.mag > best.mag) best = { bpm: b, mag: r.mag, phase: r.phase };
-    }
+    for (let b = bpm0 - 0.06; b <= bpm0 + 0.06; b += 0.005) { const h = fine(b); if (h > best.mag) best = { bpm: b, mag: h, phase: 0 }; }
     // aggancia ai valori interi (o mezzi) se quasi equivalenti: la maggior parte della musica da club è a BPM intero
     const ri = Math.round(best.bpm);
-    if (Math.abs(ri - best.bpm) < 0.15) {
-      const r = tempoMag(ri, oc); if (r.mag >= best.mag * 0.97) best = { bpm: ri, mag: r.mag, phase: r.phase };
-    }
+    if (Math.abs(ri - best.bpm) < 0.15 && fine(ri) >= best.mag * 0.97) best.bpm = ri;
     const bpm = best.bpm;
-    best.phase = tempoMag(bpm, oc).phase;
+    { const r = tempoMag(bpm, oc); best.phase = r.phase; best.mag = r.mag; }
     const tempoConfidence = Math.max(0, Math.min(1, best.mag / (Math.sqrt(nFrames) * (Math.sqrt(ac[bestL] || 0) + 1e-9)) / 2.5));
 
     // Fase del beat
@@ -319,7 +332,7 @@ var DJAnalysis = (function () {
         // accetta lo spostamento solo se il kick sul beat è davvero più forte che alla fase di partenza
         if (bestV > gridSum(olo, firstBeat, 1) * 1.08) firstBeat = ((firstBeat + bestOff) % beatLen + beatLen) % beatLen;
       } }
-    { let bestOff = 0, bestV = -1;
+    const settle = () => { let bestOff = 0, bestV = -1;
       for (let off = -0.02; off <= 0.0201; off += 0.002) {
         let v = 0;
         for (let tb = firstBeat + off; tb < duration; tb += beatLen) {
@@ -328,7 +341,18 @@ var DJAnalysis = (function () {
         }
         if (v > bestV) { bestV = v; bestOff = off; }
       }
-      firstBeat = ((firstBeat + bestOff) % beatLen + beatLen) % beatLen; }
+      firstBeat = ((firstBeat + bestOff) % beatLen + beatLen) % beatLen; };
+    settle();
+    // Il quarto giusto. Nel trap, nel bounce e nel dembow i colpi seguono il 3-3-2: cadono sul beat, sull'ottavo e
+    // sull'ultimo sedicesimo, e il più vuoto è il secondo sedicesimo. La trasformata da sola qui si agganciava un
+    // quarto di beat prima. Si confrontano i quattro sedicesimi, con un piccolo vantaggio alla fase già trovata.
+    { const cell = (sig) => { const v = [0, 0, 0, 0]; for (let j = 0; j < 4; j++) for (const e of [-1, 0, 1]) v[j] = Math.max(v[j], gridSum(sig, firstBeat + (j / 4 + e / 16) * beatLen, 1)); const t = v[0] + v[1] + v[2] + v[3] || 1; return v.map((x) => x / t); };
+      const O = cell(o), K = cell(olo); let q = 0, bs = -9;
+      for (let i = 0; i < 4; i++) {
+        const v = O[i] + 0.6 * O[(i + 2) % 4] + 0.3 * O[(i + 3) % 4] - O[(i + 1) % 4] + 0.5 * K[i] + 0.3 * K[(i + 3) % 4] - 0.5 * K[(i + 1) % 4] + (i ? 0 : 0.1);
+        if (v > bs) { bs = v; q = i; }
+      }
+      if (q) { firstBeat = (firstBeat + q * beatLen / 4) % beatLen; settle(); } }
 
     const nBeats = Math.floor((duration - firstBeat) / beatLen) + 1;
     const beatFrame = (k) => Math.round((firstBeat + k * beatLen - latency) * fps);

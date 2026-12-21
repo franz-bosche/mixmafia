@@ -109,7 +109,7 @@ class MMScratch extends AudioWorkletProcessor {
       // incrocio di 5 ms con la sorgente del deck, all'inizio e alla fine: niente click
       const xf = Math.min(1, (f - this.f0) / X) * (E && E.n > E.last ? 1 - (E.n - E.last) / X : 1);
       const x = this.p - W.s0, k = Math.floor(x), t = x - k;
-      if (k >= 1 && k + 2 < len) for (let c = 0; c < o.length; c++) {
+      if (k >= 1 && k + 2 < len) for (let c = 0; c < Math.max(2, nc); c++) {
         const b = W.ch[c < nc ? c : 0], a0 = b[k - 1], a1 = b[k], a2 = b[k + 1], a3 = b[k + 2];
         o[c][i] = xf * this.g * (a1 + 0.5 * t * (a2 - a0 + t * (2 * a0 - 5 * a1 + 4 * a2 - a3 + t * (3 * (a1 - a2) + a3 - a0))));
       }
@@ -213,7 +213,7 @@ const Hands = {
   // ---- scratch ----
   win(d, pos) {
     const b = d.buffer, sr = b.sampleRate, s0 = Math.max(0, Math.floor((pos - 6) * sr)), s1 = Math.min(b.length, Math.ceil((pos + 6) * sr)), ch = [];
-    for (let c = 0; c < Math.min(2, b.numberOfChannels); c++) ch.push(b.getChannelData(c).slice(s0, s1));
+    for (let c = 0; c < Math.min(3, b.numberOfChannels); c++) ch.push(b.getChannelData(c).slice(s0, s1));
     d.scr.lo = s0 ? s0 / sr : -1e9; d.scr.hi = s1 < b.length ? s1 / sr : 1e9;
     return { s0, ch };
   },
@@ -222,7 +222,7 @@ const Hands = {
     if (!d.buffer || d.scr || !this.ok || this.busy(d)) return false;
     if (d._brk) this.brakeCancel(d); if (d._roll) this.rollEnd(d);
     const h = this.S[d.id];
-    if (!h.node) { h.node = new AudioWorkletNode(ctx, 'mm-scratch', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] }); h.node.connect(d.ch.entry); h.node.port.onmessage = (e) => this.scratchLanded(d, e.data); }
+    if (!h.node) { h.node = new AudioWorkletNode(ctx, 'mm-scratch', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [3] }); h.node.connect(d.ch.entry); h.node.port.onmessage = (e) => this.scratchLanded(d, e.data); }
     const when = ctx.currentTime + 0.02, play = d.playing, pos = d.posAt(when), rate = play ? d.rateAt(when) : 0, old = d.src;
     d.scr = { T: pos, play, id: (this._id = (this._id || 0) + 1) };
     this.post(d, { k: 'start', when, pos, rate, win: this.win(d, pos) });
@@ -400,7 +400,7 @@ const Hands = {
   P.posAt = function (t) { return this.scr ? this.scr.T : o.posAt.call(this, t); };
   const drop = (d) => { if (d.scr) Hands.scratchAbort(d); if (d._brk) Hands.brakeCancel(d); if (d._roll) { const p = Hands.slipPos(d, ctx.currentTime), r = d._roll; d._roll = null; d.loop = r.prev; if (!r.prev) d.segs = [{ t: ctx.currentTime, pos: p, rate: d.rate }]; } };
   P.play = function (...a) { if (!Hands._mine) drop(this); const was = this.src, r = o.play.apply(this, a), h = Hands.S[this.id], s = this.src;
-    if (s && s !== was) { const g = s._g = ctx.createGain(); s.disconnect(); s.connect(g); g.connect(this.ch.entry); } // volume della singola sorgente, per gli incroci
+    if (s && s !== was) { const g = s._g = ctx.createGain(); s.disconnect(); s.connect(g); g.connect(this.ch.gate); } // volume della singola sorgente, per gli incroci
     if (h) h.fx.lock(); return r; };
   P.pause = function (...a) { drop(this); return o.pause.apply(this, a); };
   P.seek = function (...a) { drop(this); return o.seek.apply(this, a); };

@@ -9,16 +9,20 @@ function planLabel(u) {
   return u.status === 'paused' ? 'Free (prova finita)' : 'Free';
 }
 
+// il menu mostra sempre la scelta attuale (non torna a "Regala Pro…")
+function inviteSelect(u) {
+  const cur = !u.invite ? '' : !u.inviteUntil ? 'forever' : String(u.inviteDays || '');
+  const opts = [['', 'Nessun buono'], ['forever', 'Senza scadenza'], ['30', '30 giorni'], ['90', '3 mesi'], ['365', '1 anno']];
+  if (cur && !opts.some(([v]) => v === cur)) opts.push([cur, cur + ' giorni']);
+  return `<select data-u="${esc(u.id)}" data-cur="${esc(cur)}">${opts.map(([v, t]) => `<option value="${v}"${v === cur ? ' selected' : ''}>${t}</option>`).join('')}</select>`;
+}
 function render(d) {
-  $('#users').innerHTML = `<div class="tr th"><span>Account</span><span>Piano</span><span>Computer</span><span>Pro gratis</span></div>` +
+  $('#users').innerHTML = `<div class="tr th"><span>Account</span><span>Piano</span><span>Postazioni</span><span>Buono Pro</span></div>` +
     d.users.map((u) => `<div class="tr">
       <span>${esc(u.email)}${u.note ? `<br><span class="small">${esc(u.note)}</span>` : ''}<br><span class="small">iscritto ${esc(day(u.created))}${u.confirmed ? '' : ' · email non confermata'}</span></span>
       <span>${esc(planLabel(u))}</span>
       <span>${u.devices}${u.lastSeen ? `<br><span class="small">visto ${esc(day(u.lastSeen))}</span>` : ''}</span>
-      <span><select data-u="${esc(u.id)}">
-        <option value="">${u.invite ? 'Cambia…' : 'Regala Pro…'}</option>
-        <option value="forever">Senza scadenza</option><option value="30">30 giorni da oggi</option><option value="90">3 mesi da oggi</option><option value="365">1 anno da oggi</option>
-        ${u.invite ? '<option value="off">Togli il Pro gratis</option>' : ''}</select></span></div>`).join('');
+      <span>${inviteSelect(u)}</span></div>`).join('');
   $('#codes').innerHTML = d.codes.length ? `<div class="tr th"><span>Codice</span><span>Per chi</span><span>Durata</span><span>Stato</span></div>` +
     d.codes.map((c) => `<div class="tr">
       <span class="mono">MM-····-····-${esc(c.hint)}<br><span class="small">${esc(day(c.created_at))}</span></span>
@@ -54,11 +58,11 @@ document.addEventListener('click', async (e) => {
 });
 document.addEventListener('change', (e) => {
   const s = e.target.closest('select[data-u]');
-  if (!s || !s.value) return;
-  const v = s.value;
+  if (!s || s.value === s.dataset.cur) return;
+  const v = s.value || 'off';
   run(v === 'off' ? { action: 'set-invite', userId: s.dataset.u, mode: 'off' }
     : v === 'forever' ? { action: 'set-invite', userId: s.dataset.u, mode: 'forever' }
-    : { action: 'set-invite', userId: s.dataset.u, mode: 'days', days: +v }, 'Fatto. Le app collegate si aggiornano entro qualche ora (o alla riapertura).');
+    : { action: 'set-invite', userId: s.dataset.u, mode: 'days', days: +v }, v === 'off' ? 'Buono tolto. Le app collegate se ne accorgono alla prossima connessione.' : 'Buono aggiornato. Le app collegate se ne accorgono alla prossima connessione.');
 });
 
 (async () => {

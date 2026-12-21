@@ -6,12 +6,15 @@
 const puppeteer = require('puppeteer-core'); const path = require('path'); const fs = require('fs');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const N = +process.argv[2] || 17, DIR = process.argv[3] || '/tmp/sim';
-const truth = JSON.parse(fs.readFileSync(DIR + '/truth.json')); const TR = Object.fromEntries(truth.map(t => [t.name + '.wav', t]));
+const truth = JSON.parse(fs.readFileSync(DIR + '/truth.json')); const TR = Object.fromEntries(truth.flatMap(t => [[t.name + '.wav', t], [t.name + '.mp3', t]]));
 (async () => {
   const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', userDataDir: '/tmp/mmsim' + Date.now(), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
   const p = await b.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message)); p.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+  if (process.env.CPU) { const c = await p.target().createCDPSession(); await c.send('Emulation.setCPUThrottlingRate', { rate: +process.env.CPU }); console.log('CPU rallentata', process.env.CPU, 'volte'); }
+  await p.evaluateOnNewDocument(() => { window.__lt = []; try { new PerformanceObserver(l => { for (const e of l.getEntries()) __lt.push(e.duration); }).observe({ entryTypes: ['longtask'] }); } catch (e) { } });
+  if (process.env.NOLOCK) await p.evaluateOnNewDocument(() => { window.__NOLOCK = 1; });
   await p.goto('file://' + path.resolve(__dirname, '../dist/index.html'));
-  const files = fs.readdirSync(DIR).filter(f => f.endsWith('.wav')).map(f => path.join(DIR, f));
+  const files = fs.readdirSync(DIR).filter(f => /\.(wav|mp3)$/.test(f)).map(f => path.join(DIR, f));
   const t0a = Date.now();
   await (await p.$('#fileInput')).uploadFile(...files);
   await p.waitForFunction((n) => __dj.lib.tracks.length === n && __dj.lib.tracks.every(t => t.status === 'pronto' || t.status === 'errore'), { timeout: 300000, polling: 500 }, files.length);
@@ -37,7 +40,12 @@ const truth = JSON.parse(fs.readFileSync(DIR + '/truth.json')); const TR = Objec
     am.commit = function (O, I, pl, tPrep) { const res = oc(O, I, pl, tPrep); const tr = this.trans; __log.push({ O: O.id, I: I.id, oName: O.track.name, iName: I.track.name, style: pl.style, L: pl.L, R: pl.R, where: pl.where, pace: pl.pace, inBeat: pl.inBeat, drop: pl.drop, m: pl.m, rO: pl.rO, diff: pl.diff, tPrep, tStart: tr && tr.tStart, tEnd: tr && tr.tEnd, tail: tr && tr.tail, iBl: I.a.beatLen, iFirst: I.a.firstBeat, oBl: O.a.beatLen, oFirst: O.a.firstBeat }); return res; };
     document.querySelector('#amAuto').checked = true; document.querySelector('#amSwitch').value = 'random'; document.querySelector('#amPoint').value = 'smart';
   });
-  await p.evaluate(async () => { const t = __dj.lib.tracks.find(t => t.name.includes('a_reg1')) || __dj.lib.tracks[0]; await __dj.decks.A.load(t, { force: true }); await __dj.Automix.start(); });
+  await p.evaluate(async (ord, sty) => {
+    if (sty) document.querySelector('#amSwitch').value = sty; if (window.__NOLOCK) __dj.Automix.phaseLock = () => {};
+    const T = __dj.lib.tracks.slice().sort((a, b) => a.name.localeCompare(b.name));
+    const t = ord ? T[0] : (T.find(t => t.name.includes('a_reg1')) || T[0]);
+    if (ord) for (const x of T.slice(1)) __dj.Automix.add(x);
+    await __dj.decks.A.load(t, { force: true }); await __dj.Automix.start(); }, !!process.env.ORDER, process.env.STYLE || '');
   let seeked = new Set(), last = 0, tStart = Date.now();
   while (true) {
     const st = await p.evaluate((seekedArr) => {
@@ -58,7 +66,7 @@ const truth = JSON.parse(fs.readFileSync(DIR + '/truth.json')); const TR = Objec
   await sleep(3000);
   const data = await p.evaluate(() => JSON.stringify({ rec: __rec, log: __log, H: __H, raw: Object.fromEntries(Object.entries(__raw).map(([k, v]) => [k, { sr: v.sr, lo: Array.from(v.lo, x => +x.toFixed(5)), vo: Array.from(v.vo, x => +x.toFixed(5)), al: Array.from(v.al, x => +x.toFixed(5)) }])) }));
   fs.writeFileSync('/tmp/sim_data.json', data);
-  console.log('ERRS', errs.slice(0, 10));
+  console.log('task lunghi', await p.evaluate(() => JSON.stringify({ n: __lt.length, max: Math.round(Math.max(0, ...__lt)), sopra100: __lt.filter(x => x > 100).length }))); console.log('ERRS', errs.slice(0, 10));
   await b.close();
   require('./sim_eval.js')('/tmp/sim_data.json', TR);
 })();

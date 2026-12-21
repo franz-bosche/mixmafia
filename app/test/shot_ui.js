@@ -1,0 +1,10 @@
+const puppeteer=require('puppeteer-core');const path=require('path');const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+(async()=>{const b=await puppeteer.launch({executablePath:'/usr/bin/google-chrome',headless:'new',userDataDir:'/tmp/mmshot'+Date.now(),args:['--no-sandbox','--autoplay-policy=no-user-gesture-required']});
+const p=await b.newPage();await p.setViewport({width:1440,height:900,deviceScaleFactor:1});const errs=[];p.on('pageerror',e=>errs.push(e.message));
+await p.goto('file://'+path.resolve(__dirname,'../dist/index.html'));
+await (await p.$('#fileInput')).uploadFile('/tmp/sim/a_house1.wav','/tmp/sim/a_house2.wav','/tmp/sim/a_reg1.wav','/tmp/sim/a_trap1.wav');
+await p.waitForFunction(()=>__dj.lib.tracks.length===4&&__dj.lib.tracks.every(t=>t.status==='pronto'),{timeout:60000});
+await p.evaluate(async()=>{await __dj.decks.A.load(__dj.lib.tracks[0]);await __dj.decks.B.load(__dj.lib.tracks[1]);document.querySelector('[data-tab="automix"]').click();await __dj.Automix.start();});
+await sleep(2500);await p.screenshot({path:'/tmp/ui_main.png'});
+await p.evaluate(()=>{__dj.decks.A.seek(__dj.decks.A.posOfBeat(__dj.Automix.prepBeat(__dj.Automix.plan)-10));});await sleep(9000);await p.screenshot({path:'/tmp/ui_trans.png'});
+console.log('ERRS',errs);await b.close();})();

@@ -145,10 +145,20 @@ const Midi = {
     const delta = v >= 44 && v <= 84 ? v - 64 : v < 64 ? v : v - 128;
     if (!delta || !d.buffer) return;
     if (d.playing) {
-      // pitch bend temporaneo, come spingere il piatto
+      // spinta come sul piatto: ogni tacca sposta il brano di ~0,8 ms, qualunque sia la velocità con cui giri
+      // (la console manda più o meno messaggi a seconda della velocità). Lo spostamento si fa con un pitch bend
+      // breve e morbido, poi il tempo torna esattamente quello di prima.
+      d._jogS = clamp((d._jogS || 0) + delta * 0.0008, -0.25, 0.25);
       if (!d._jogBase) d._jogBase = d.rate;
-      d.setRate(d._jogBase * (1 + clamp(delta * 0.01, -0.12, 0.12)));
-      clearTimeout(d._jogT); d._jogT = setTimeout(() => { if (d._jogBase) { d.setRate(d._jogBase); d._jogBase = null; } }, 90);
+      if (!d._jogLoop) {
+        let last = performance.now();
+        d._jogLoop = setInterval(() => {
+          const now = performance.now(), dt = Math.min(0.05, (now - last) / 1000); last = now;
+          if (!d.playing || Math.abs(d._jogS) < 0.0002) { clearInterval(d._jogLoop); d._jogLoop = null; if (d._jogBase) d.setRate(d._jogBase); d._jogBase = null; d._jogS = 0; return; }
+          const e = clamp(d._jogS / 0.06, -0.1, 0.1);
+          d.setRate(d._jogBase * (1 + e)); d._jogS -= d._jogBase * e * dt;
+        }, 10);
+      }
     } else {
       const step = d.a ? d.a.beatLen / 32 : 0.01;
       d.pausedPos = clamp(d.pausedPos + delta * step, 0, d.buffer.duration - 0.05); d.cue = d.pausedPos; updateDeckLive && updateDeckLive(d);

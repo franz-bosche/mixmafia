@@ -315,6 +315,78 @@ var DJAnalysis = (function () {
     const nBeats = Math.floor((duration - firstBeat) / beatLen) + 1;
     const beatFrame = (k) => Math.round((firstBeat + k * beatLen - latency) * fps);
 
+    // Griglia dinamica (brani suonati dal vivo, tempo che respira): si segue il beat battuta per battuta.
+    // Se la griglia fissa basta (produzioni a click, quasi tutta la musica da club) non si salva niente.
+    let beatTimes = null;
+    { const off = new Float32Array(nBeats), wb = 2 * Math.PI / beatLen, W = 4 * beatLen;
+      // fase locale del kick su 8 beat attorno a ogni beat (trasformata alla frequenza del beat), poi continuità
+      let prev = 0; const mag = new Float32Array(nBeats), ph = new Float32Array(nBeats);
+      for (let k = 0; k < nBeats; k++) {
+        const g = firstBeat + k * beatLen; let re = 0, im = 0;
+        const f0 = Math.max(0, Math.floor((g - W - latency) * fps)), f1 = Math.min(nFrames - 1, Math.ceil((g + W - latency) * fps));
+        for (let f = f0; f <= f1; f++) { const v = olo[f] * 3 + oc[f] * 0.3; if (!v) continue; const x = f / fps + latency - g, h = 0.5 + 0.5 * Math.cos(Math.PI * x / W); re += v * h * Math.cos(wb * x); im += v * h * Math.sin(wb * x); }
+        mag[k] = Math.hypot(re, im); ph[k] = (re || im) ? Math.atan2(im, re) / wb : 0;
+      }
+      // dove il kick manca (intro, break) la fase non vale: si tiene l'ultima buona
+      const srt = Array.from(mag).sort((a, b) => a - b), mMed = srt[srt.length >> 1] || 0;
+      const ok = new Uint8Array(nBeats);
+      for (let k = 0; k < nBeats; k++) {
+        ok[k] = mag[k] > mMed * 0.6 ? 1 : 0;
+        let d = ok[k] ? ph[k] : prev;
+        while (d - prev > beatLen / 2) d -= beatLen; while (d - prev < -beatLen / 2) d += beatLen;
+        d = Math.max(-2 * beatLen, Math.min(2 * beatLen, d));
+        off[k] = d; if (ok[k]) prev = d;
+      }
+      // dove manca il kick: interpolazione fra i tratti buoni, ai bordi si prosegue col tempo locale (pendenza)
+      const good = []; for (let k = 0; k < nBeats; k++) if (ok[k]) good.push(k);
+      if (good.length > 16) {
+        const slope = (i0, i1) => (off[good[i1]] - off[good[i0]]) / Math.max(1, good[i1] - good[i0]);
+        const sA = slope(0, Math.min(good.length - 1, 15)), sB = slope(Math.max(0, good.length - 16), good.length - 1);
+        let gi = 0;
+        for (let k = 0; k < nBeats; k++) {
+          if (ok[k]) continue;
+          while (gi < good.length && good[gi] < k) gi++;
+          if (gi === 0) off[k] = off[good[0]] - sA * (good[0] - k);
+          else if (gi >= good.length) off[k] = off[good[good.length - 1]] + sB * (k - good[good.length - 1]);
+          else { const a = good[gi - 1], b = good[gi]; off[k] = off[a] + (off[b] - off[a]) * (k - a) / (b - a); }
+          off[k] = Math.max(-2 * beatLen, Math.min(2 * beatLen, off[k]));
+        }
+        // senza kick restano hi-hat e accordi: la fase a mezzo beat (2x) dice dove sono i colpi a meno di mezzo
+        // beat; si sceglie il candidato più vicino alla stima (così l'intro e il break seguono il tempo vero)
+        // ordine di visita: dal lato dove c'è un tratto buono (l'intro si percorre all'indietro dal primo kick)
+        const first = good[0], g2 = [];
+        for (let k = first - 1; k >= 0; k--) g2.push(k);
+        for (let k = first + 1; k < nBeats; k++) if (!ok[k]) g2.push(k);
+        const fix = new Uint8Array(nBeats); let last = -1;
+        for (const k of g2) {
+          const nb = k < first ? k + 1 : k - 1, chain = nb === last && (ok[nb] || fix[nb]);
+          const pred = chain || ok[nb] ? off[nb] : off[k];
+          const g = firstBeat + k * beatLen; let re = 0, im = 0, en = 0;
+          const f0 = Math.max(0, Math.floor((g - W - latency) * fps)), f1 = Math.min(nFrames - 1, Math.ceil((g + W - latency) * fps));
+          for (let f = f0; f <= f1; f++) { const v = oc[f]; if (!v) continue; const x = f / fps + latency - g, h = 0.5 + 0.5 * Math.cos(Math.PI * x / W); re += v * h * Math.cos(2 * wb * x); im += v * h * Math.sin(2 * wb * x); en += v * h; }
+          if (en > 0 && Math.hypot(re, im) > 0.15 * en) {
+            let d = Math.atan2(im, re) / (2 * wb); const hb = beatLen / 2;
+            while (d - pred > hb / 2) d -= hb; while (d - pred < -hb / 2) d += hb;
+            fix[k] = 1; off[k] = Math.max(-2 * beatLen, Math.min(2 * beatLen, d));
+          } else off[k] = pred;
+          last = k;
+        }
+      }
+      // mediana su 9 beat: toglie i colpi fuori posto (fill, rullate)
+      const sm = new Float32Array(nBeats), win = [];
+      for (let k = 0; k < nBeats; k++) { win.length = 0; for (let j = Math.max(0, k - 4); j <= Math.min(nBeats - 1, k + 4); j++) win.push(off[j]); win.sort((a, b) => a - b); sm[k] = win[win.length >> 1]; }
+      // brano a click o dal vivo? Si guarda quanto varia la fase dove il kick è chiaro (una costante non conta:
+      // è solo lo scarto fisso del rivelatore)
+      const vk = []; for (let k = 0; k < nBeats; k++) if (ok[k]) vk.push(sm[k]); vk.sort((a, b) => a - b);
+      const spread = vk.length > 32 ? vk[Math.floor(vk.length * 0.95)] - vk[Math.floor(vk.length * 0.05)] : 0;
+      // la griglia dinamica si tiene solo se mette i beat sui colpi molto meglio di quella fissa
+      const hit = (t) => { const f = Math.round((t - latency) * fps); return f >= 1 && f < nFrames - 1 ? Math.max(oc[f], oc[f - 1], oc[f + 1]) : 0; };
+      let sF = 0, sD = 0; for (let k = 0; k < nBeats; k++) { const g = firstBeat + k * beatLen; sF += hit(g); sD += hit(g + sm[k]); }
+      if (opts.dbgSpread) opts.dbgSpread(spread, sD / (sF || 1));
+      if (spread > 0.045 && sD > sF * 1.2) { beatTimes = new Float32Array(nBeats); for (let k = 0; k < nBeats; k++) beatTimes[k] = firstBeat + k * beatLen + sm[k];
+        for (let k = 1; k < nBeats; k++) if (beatTimes[k] <= beatTimes[k - 1] + beatLen * 0.5) beatTimes[k] = beatTimes[k - 1] + beatLen * 0.5; }
+    }
+
     // feature per beat (media delle bande log)
     const bf = new Float32Array(nBeats * NB), bEnergy = new Float32Array(nBeats), bLow = new Float32Array(nBeats);
     for (let k = 0; k < nBeats; k++) {
@@ -420,7 +492,7 @@ var DJAnalysis = (function () {
     const key = detectKey(y, sr);
 
     return {
-      version: 5, duration, bpm, beatLen, firstBeat, nBeats, barOffset: bar, phraseOffset: phrase,
+      version: 5, duration, bpm, beatLen, firstBeat, nBeats, barOffset: bar, phraseOffset: phrase, beatTimes,
       tempoConfidence, key, energy, loudDb,
       introEnd, outroStart, mixIn, firstSoundBeat: firstSound, lastSoundBeat: lastSound,
       lowBeats: (function () { const srt = Float32Array.from(bLow).sort(); const ref = srt[Math.floor(srt.length * 0.9)] || 1; const o8 = new Uint8Array(nBeats); for (let k = 0; k < nBeats; k++) o8[k] = Math.min(255, Math.round(200 * bLow[k] / ref)); return o8; })(),

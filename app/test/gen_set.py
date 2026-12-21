@@ -27,16 +27,21 @@ def voice(f,dur):
     n=int(dur*SR); t=np.arange(n)/SR; vib=1+0.006*np.sin(2*np.pi*5.5*t); ph=2*np.pi*np.cumsum(f*vib)/SR
     x=sum(np.sin(k*ph)*a for k,a in [(1,1),(2,0.6),(3,0.45),(4,0.25),(5,0.15)])
     return x*np.minimum(1,t/0.03)*np.minimum(1,(dur-t)/0.05)*0.12
-def make(name,genre,bpm,key_pc,minor,intro=32,first=0.25):
-    bl=60/bpm; secs=[('intro',intro,False),('strofa',64,True),('break',16,False),('rit',64,True),('outro',32,False)]
-    nb=sum(s[1] for s in secs); dur=first+nb*bl+2; buf=np.zeros((2,int(dur*SR)))
+def make(name,genre,bpm,key_pc,minor,intro=32,first=0.25,brk=16,drift=0.0,outro=32):
+    # brk=0: brano senza break; drift: tempo che oscilla (registrazione live), ampiezza relativa
+    secs=[('intro',intro,False),('strofa',64,True)]+([('break',brk,False)] if brk else [])+[('rit',64,True),('outro',outro,False)]
+    nb=sum(s[1] for s in secs)
+    BT=[first]
+    for b in range(nb+1): BT.append(BT[-1]+60/(bpm*(1+drift*np.sin(2*np.pi*b/96))))
+    dur=BT[-1]+2; buf=np.zeros((2,int(dur*SR)))
     scale=[0,2,3,5,7,8,10] if minor else [0,2,4,5,7,9,11]; root=48+key_pc
     prog=[0,5,3,4] if minor else [0,5,3,4]
-    k=0; drop=None
+    k=0; drop=None; bsec=[]
     for sname,L,bass in secs:
         if bass and drop is None: drop=k
+        if bass: bsec.append([k,k+L])
         for b in range(k,k+L):
-            t=first+b*bl; bar=b//4; deg=prog[bar%4]; cr=root+scale[deg%7]
+            t=BT[b]; bl=BT[b+1]-BT[b]; bar=b//4; deg=prog[bar%4]; cr=root+scale[deg%7]
             if b%4==0: cl,cr_=chord(cr+12,minor if deg in(0,3) else False,4*bl); add(buf,t,cl,1,0); add(buf,t,cr_,0,1)
             # hats sempre (anche intro), sui lati
             for s16 in range(2 if genre!='trap' else 4): add(buf,t+s16*bl/(2 if genre!='trap' else 4),hat(),0.9,0.5)
@@ -62,9 +67,18 @@ def make(name,genre,bpm,key_pc,minor,intro=32,first=0.25):
     buf/=max(1e-9,np.abs(buf).max())*1.12
     with wave.open(f'{OUT}/{name}.wav','wb') as w:
         w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes((buf.T*32767).astype('<i2').tobytes())
-    return dict(name=name,genre=genre,bpm=bpm,key=NOTES[key_pc]+('m' if minor else ''),drop=drop,first=first,beats=nb,brk=intro+64)
+    return dict(name=name,genre=genre,bpm=bpm,key=NOTES[key_pc]+('m' if minor else ''),drop=drop,first=first,beats=nb,brk=intro+64 if brk else None,bass=bsec,drift=drift,bt=[round(x,4) for x in BT] if drift else None)
 T=[]
-if SEED==7:
+if SEED==100:
+    # salti di genere e BPM, come in un set vero
+    for i,(g,b,k,mi) in enumerate([('reggaeton',95,7,True),('house',124,9,True),('trap',140,2,True),('reggaeton',90,0,False),('trap',150,4,True),('house',126,7,True),('reggaeton',100,9,True),('trap',75,5,True),('house',120,2,True)]):
+        T.append(make(f'j{i}_{g[:3]}{b}',g,b,k,mi,32,round(0.07*i+0.05,3)))
+elif SEED==200:
+    # brani difficili: intro lunga, senza break, live con tempo che varia, outro corta
+    T.append(make('d0_introlunga','house',124,9,True,96,0.2)); T.append(make('d1_nobreak','reggaeton',96,7,True,16,0.1,brk=0))
+    T.append(make('d2_nobreak_trap','trap',142,2,True,16,0.3,brk=0)); T.append(make('d3_live','house',122,4,True,32,0.15,drift=0.012))
+    T.append(make('d4_live_reg','reggaeton',94,0,False,32,0.25,drift=0.015)); T.append(make('d5_outrocorta','trap',138,5,True,32,0.4,outro=8))
+elif SEED==7:
     T.append(make('trap1','trap',140,9,True,32,0.30)); T.append(make('trap2','trap',142,4,True,16,0.11)); T.append(make('trap3','trap',138,2,True,48,0.52))
     T.append(make('reg1','reggaeton',94,7,True,16,0.20)); T.append(make('reg2','reggaeton',96,9,True,32,0.05)); T.append(make('reg3','reggaeton',98,0,False,16,0.33))
     T.append(make('house1','house',124,9,True,32,0.15)); T.append(make('house2','house',126,7,True,32,0.42)); T.append(make('house3','house',122,2,True,16,0.27))

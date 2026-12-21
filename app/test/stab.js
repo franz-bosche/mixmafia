@@ -11,6 +11,7 @@ const N = +process.argv[2] || 120, DIR = process.argv[3] || '/tmp/sim';
   const cdp = await p.target().createCDPSession();
   let live = 0, created = 0; await cdp.send('WebAudio.enable');
   cdp.on('WebAudio.audioNodeCreated', () => { live++; created++; }); cdp.on('WebAudio.audioNodeWillBeDestroyed', () => live--);
+  if (process.env.CPU) { await cdp.send('Emulation.setCPUThrottlingRate', { rate: +process.env.CPU }); console.log('CPU rallentata', process.env.CPU, 'volte'); }
   await p.goto('file://' + path.resolve(__dirname, '../dist/index.html'));
   const files = fs.readdirSync(DIR).filter(f => f.endsWith('.wav')).map(f => path.join(DIR, f));
   await (await p.$('#fileInput')).uploadFile(...files);
@@ -36,6 +37,7 @@ const N = +process.argv[2] || 120, DIR = process.argv[3] || '/tmp/sim';
     console.log(JSON.stringify(samples[samples.length - 1]));
   };
   await sample(0);
+  if (process.env.PROF) { await cdp.send('Profiler.enable'); await cdp.send('Profiler.setSamplingInterval', { interval: 500 }); await cdp.send('Profiler.start'); }
   while (true) {
     const st = await p.evaluate(() => {
       const am = __dj.Automix, O = am.lead;
@@ -48,8 +50,12 @@ const N = +process.argv[2] || 120, DIR = process.argv[3] || '/tmp/sim';
     if (st.n >= N && !st.trans) break;
     await sleep(250);
   }
+  if (process.env.PROF) { const { profile } = await cdp.send('Profiler.stop'); const self = new Map(); const byId = new Map(profile.nodes.map(n => [n.id, n])); const dt = profile.timeDeltas; const cnt = new Map();
+    profile.samples.forEach((id, i) => cnt.set(id, (cnt.get(id) || 0) + (dt[i] || 0)));
+    for (const [id, us] of cnt) { const n = byId.get(id); const k = (n.callFrame.functionName || '(anon)') + ':' + n.callFrame.lineNumber; self.set(k, (self.get(k) || 0) + us); }
+    console.log('PROFILO (ms di CPU propria):'); [...self].sort((a, b) => b[1] - a[1]).slice(0, 25).forEach(([k, us]) => console.log('  ', (us / 1000).toFixed(0), k)); }
   await sample(lastN);
-  const lt = await p.evaluate(() => __lt.slice().sort((a, b) => b - a).slice(0, 5));
+  const lt = await p.evaluate(() => __lt.slice().sort((a, b) => b - a).slice(0, 8)); console.log('task lunghi totali', await p.evaluate(() => __lt.length + ' sopra 100 ms: ' + __lt.filter(x => x > 100).length));
   console.log('task lunghi più lenti (ms):', lt.map(x => x.toFixed(0)).join(', '));
   console.log('ERRS', errs.slice(0, 10), 'tot', errs.length);
   await b.close();

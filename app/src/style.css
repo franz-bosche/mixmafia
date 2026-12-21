@@ -562,3 +562,10 @@ body.motion-reduced *,body.motion-reduced *::before,body.motion-reduced *::after
 .usbrow button[data-lv]{flex:1;min-width:0}
 .usbhint{display:flex;align-items:center;gap:9px;padding:6px 10px;font-size:12px}
 @keyframes pulse{50%{opacity:.25}}
+
+/* dettagli: avanzamento analisi e fine brano */
+#anaBar{position:absolute;left:0;right:0;bottom:-7px;height:2px;border-radius:2px;pointer-events:none;background:linear-gradient(90deg,rgba(255,255,255,.28),rgba(255,255,255,.12));transform-origin:left;transform:scaleX(var(--f,0));opacity:0;transition:transform .5s cubic-bezier(.2,.8,.2,1),opacity .6s ease}
+#anaBar.on{opacity:1}
+.stat .v.time{transition:color .8s ease}
+.stat .v.time.warn{color:#f5c45a}
+.stat .v.time.warn2{color:#ff8a7a}

@@ -3,7 +3,7 @@
 module.exports = function (file, TR) {
   const fs = require('fs');
   const D = JSON.parse(fs.readFileSync(file)); const H = D.H;
-  const sec = (t, b) => { const i = t.drop; return (b >= i && b < i + 64) || (b >= i + 80 && b < i + 144); }; // bassi e voce: strofa e ritornello
+  const sec = (t, b) => t.bass ? t.bass.some(([a, c]) => b >= a && b < c) : (() => { const i = t.drop; return (b >= i && b < i + 64) || (b >= i + 80 && b < i + 144); })(); // bassi e voce: strofa e ritornello
   // latenza dello ScriptProcessor: il blocco registrato contiene audio di qualche blocco prima di playbackTime.
   // Si stima confrontando l'inviluppo dei bassi registrato con quello originale del brano.
   const lagOf = (id) => { const E = D.rec[id].filter(e => e[1] >= 0 && e[2] > 0); let best = 0, bv = -1e18;
@@ -22,7 +22,9 @@ module.exports = function (file, TR) {
     const pick = (id, name) => D.rec[id].filter(e => e[0] >= w0 && e[0] <= w1 && e[3] === name && e[1] >= 0);
     const eO = pick(l.O, l.oName), eI = pick(l.I, l.iName);
     const info = (e, tr) => { const r = D.raw[e[3]], k = Math.floor(e[1] * r.sr / H); if (k < 0 || k >= r.lo.length) return null;
-      const bl = 60 / tr.bpm, tb = (e[1] - tr.first) / bl, P = bl / (e[2] || 1);
+      let bl = 60 / tr.bpm, tb = (e[1] - tr.first) / bl;
+      if (tr.bt) { const bt = tr.bt; let lo = 0, hi = bt.length - 1; if (e[1] <= bt[0]) tb = (e[1] - bt[0]) / bl; else if (e[1] >= bt[hi]) tb = hi + (e[1] - bt[hi]) / bl; else { while (hi - lo > 1) { const m = (lo + hi) >> 1; if (bt[m] <= e[1]) lo = m; else hi = m; } bl = bt[lo + 1] - bt[lo]; tb = lo + (e[1] - bt[lo]) / bl; } }
+      const P = bl / (e[2] || 1);
       return { t: e[0], tb, P, gLo: r.lo[k] > 0.01 ? e[4] / r.lo[k] : null, gVo: r.vo[k] > 0.004 ? e[5] / r.vo[k] : null, gAl: r.al[k] > 0.003 ? e[6] / r.al[k] : 0, bass: sec(tr, Math.floor(tb)) }; };
     const mO = new Map(); for (const e of eO) { const x = info(e, tO); if (x) mO.set(e[0].toFixed(4), x); }
     const sync = [], vO = []; let ov = 0, vov = 0, lastO = null, firstI = null, swapMs = null, dropD = null; const dt = H / (D.raw[l.iName] || D.raw[l.oName]).sr;

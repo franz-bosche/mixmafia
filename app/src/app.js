@@ -275,8 +275,8 @@ class Deck {
   }
   get rate() { return this.playing && ctx ? this.rateAt(ctx.currentTime) : this.segs[this.segs.length - 1].rate; }
   // ---- beat helpers ----
-  beatOf(p) { return (p - this.a.firstBeat) / this.a.beatLen; }
-  posOfBeat(k) { return this.a.firstBeat + k * this.a.beatLen; }
+  beatOf(p) { return gBeatOf(this.a, p); }
+  posOfBeat(k) { return gPosOfBeat(this.a, k); }
   snap(p) { if (!this.a || !$('#quantize').checked) return p; return this.posOfBeat(Math.round(this.beatOf(p))); }
   effBpm() { return this.a ? this.a.bpm * this.rate : 0; }
   // ---- caricamento ----
@@ -383,7 +383,7 @@ class Deck {
     const o = this.other; if (!o.a || !this.a) return p;
     const t = bestTempoRatio(o.a.bpm, this.a.bpm);
     const bl = this.a.beatLen / t.mult;
-    const ob = o.beatOf(o.posAt(when)); const mb = (p - this.a.firstBeat) / bl;
+    const ob = o.beatOf(o.posAt(when)); const mb = gBeatOf(this.a, p) * t.mult;
     let d = (ob - Math.floor(ob)) - (mb - Math.floor(mb)); if (d > 0.5) d -= 1; if (d < -0.5) d += 1;
     return p + d * bl;
   }
@@ -438,16 +438,28 @@ function drawCol(g, x, H, l, m, h, w, pal, played) {
 }
 // vista della griglia con eventuale ×2/÷2 scelto dall'utente
 // griglia importata (rekordbox/Engine): si usa solo se concorda con l'analisi (±3%), allineata al primo beat trovato
+// griglia: fissa (firstBeat + k * beatLen) oppure dinamica per i brani dal vivo (a.beatTimes, tempo che respira)
+function gPosOfBeat(a, k) {
+  const bt = a.beatTimes; if (!bt || bt.length < 2) return a.firstBeat + k * a.beatLen;
+  const n = bt.length; if (k <= 0) return bt[0] + k * a.beatLen; if (k >= n - 1) return bt[n - 1] + (k - n + 1) * a.beatLen;
+  const i = Math.floor(k); return bt[i] + (bt[i + 1] - bt[i]) * (k - i);
+}
+function gBeatOf(a, p) {
+  const bt = a.beatTimes; if (!bt || bt.length < 2) return (p - a.firstBeat) / a.beatLen;
+  const n = bt.length; if (p <= bt[0]) return (p - bt[0]) / a.beatLen; if (p >= bt[n - 1]) return n - 1 + (p - bt[n - 1]) / a.beatLen;
+  let lo = 0, hi = n - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (bt[m] <= p) lo = m; else hi = m; }
+  return lo + (p - bt[lo]) / (bt[lo + 1] - bt[lo]);
+}
 function baseGrid(t) {
   const a = t.a, g = t.grid; if (!a || !g || !(g.bpm > 0) || Math.abs(g.bpm / a.bpm - 1) > 0.03) return a;
-  const bl = 60 / g.bpm; return Object.assign({}, a, { bpm: g.bpm, beatLen: bl, firstBeat: g.first + Math.round((a.firstBeat - g.first) / bl) * bl, imported: true });
+  const bl = 60 / g.bpm; return Object.assign({}, a, { bpm: g.bpm, beatLen: bl, firstBeat: g.first + Math.round((a.firstBeat - g.first) / bl) * bl, imported: true, beatTimes: null });
 }
 function gridView(t) {
   const a = baseGrid(t), f = t.bpmMult || 1;
   if (f === 1) return a;
   const sc = (k) => f > 1 ? k * 2 : Math.floor(k / 2);
   return Object.assign({}, a, {
-    bpm: a.bpm * f, beatLen: a.beatLen / f, nBeats: Math.floor(a.nBeats * f),
+    bpm: a.bpm * f, beatLen: a.beatLen / f, nBeats: Math.floor(a.nBeats * f), beatTimes: null,
     barOffset: f > 1 ? (a.barOffset * 2) % 4 : 0, phraseOffset: f > 1 ? (a.phraseOffset * 2) % 32 : Math.floor(a.phraseOffset / 2),
     introEnd: sc(a.introEnd), outroStart: sc(a.outroStart), mixIn: sc(a.mixIn), lastSoundBeat: sc(a.lastSoundBeat), firstSoundBeat: sc(a.firstSoundBeat),
     phrases: a.phrases.map(p => Object.assign({}, p, { beat: sc(p.beat) }))
@@ -889,12 +901,20 @@ const Analyzer = {
       DB.put('ana', t.key, r);
       for (const d of [decks.A, decks.B]) if (d.track === t) { d.a = gridView(t); d.renderOverview(); updateDeckUI(d); }
     } catch (e) { console.error(e); t.status = 'errore'; }
-    renderRow(t); updateCounts(); Mashup.refreshIfFollowing();
+    this._done = (this._done || 0) + 1; renderRow(t); updateCounts(); Mashup.refreshIfFollowing();
   }
 };
 function updateAnaStatus() {
   const pend = Analyzer.q.length + Analyzer.busy;
   $('#anaStatus').textContent = pend ? `Analisi: ${pend} in corso` : 'Analisi: completata';
+  // linea sottile sotto l'intestazione: avanzamento del gruppo di brani in analisi, poi sparisce
+  if (pend > (Analyzer._tot || 0) - (Analyzer._done || 0)) Analyzer._tot = (Analyzer._done || 0) + pend;
+  const bar = $('#anaBar');
+  if (bar) {
+    const tot = Analyzer._tot || 0, f = tot ? 1 - pend / tot : 1;
+    bar.style.setProperty('--f', f.toFixed(3)); bar.classList.toggle('on', pend > 0);
+    if (!pend) { Analyzer._tot = 0; Analyzer._done = 0; }
+  }
 }
 function updateCounts() { $('#libcount').textContent = lib.tracks.length + ' brani'; $('#emptyLib').hidden = lib.tracks.length > 0; updateAnaStatus(); }
 
@@ -1369,7 +1389,7 @@ const Automix = {
     const ent = (I.track && I.track.entry) || 'auto';
     if (ent === 'intro') inBeat = Math.max(0, b.barOffset + Math.floor((b.firstSoundBeat - b.barOffset) / 4) * 4);
     else if (ent === 'drop') inBeat = drop;
-    else if (ent === 'cue' && I.track.hot && I.track.hot[0] != null) inBeat = Math.round((I.track.hot[0] - b.firstBeat) / b.beatLen);
+    else if (ent === 'cue' && I.track.hot && I.track.hot[0] != null) inBeat = Math.round(gBeatOf(b, I.track.hot[0]));
     let R = leadBeats() - (f.kind === 'fx' && style !== 'looproll' ? f.beats + 4 : 0), ib = null;
     // "Intro": l'intro del nuovo si fonde col vecchio (ammorbidito), lo switch avviene poco prima del drop del nuovo
     if (ent === 'intro' && drop - inBeat >= 8) {
@@ -1392,12 +1412,24 @@ const Automix = {
     this.plan = this.makePlan(this.lead, this.lead.other, 'now', this.plan.style);
     this.status();
   },
+  // brani dal vivo (griglia dinamica): durante il blend il vecchio segue il tempo locale del nuovo e corregge la fase,
+  // così i colpi restano insieme anche se uno dei due "respira". Il nuovo resta al suo BPM originale.
+  phaseLock(now) {
+    const tr = this.trans; if (!tr.lock || now < tr.tStart) return;
+    const { O, I } = tr; if (!O.playing || !I.playing) return;
+    const localBl = (d, b) => { const k = Math.floor(b); return gPosOfBeat(d.a, k + 1) - gPosOfBeat(d.a, k); };
+    const bO = O.beatOf(O.posAt(now)), bI = I.beatOf(I.posAt(now)), mult = tr.mult || 1;
+    let x = bO * mult - bI; x -= Math.round(x);
+    const blI = localBl(I, bI) / (I.rate || 1), r0 = localBl(O, bO) / (blI * mult);
+    const r = r0 * clamp(1 - x * blI / 1.5, 0.98, 1.02);
+    if (Math.abs(r - O.rate) > 1e-4) O.setRate(r, now);
+  },
   // quando il brano in uscita deve iniziare a muoversi (rampa di tempo o effetto)
   prepBeat(p) { if (p.ib) return p.m - p.R; return p.m - Math.max(p.R, p.kind === 'fx' && p.style !== 'looproll' ? p.E : 0); },
   tick() {
     if (!this.on || !ctx) return;
     const now = ctx.currentTime, O = this.lead;
-    if (this.trans) { if (now >= this.trans.tEnd) this.finish(); this.status(); return; }
+    if (this.trans) { if (now >= this.trans.tEnd) this.finish(); else this.phaseLock(now); this.status(); return; }
     if (!O || !O.playing) {
       if (O && !O.playing && this.plan) { const I = O.other; I.rateNow = 1; I.setRate(1); I.ch.resetAuto(); I.play(now + 0.05, I.posOfBeat(this.plan.inBeat)); this.lead = I; this.played.add(I.track.id); this.firstMix = false; this.prepareNext(); }
       else if (O && !O.playing && !this.plan) { this.status('Fine della scaletta.'); this.stop(); }
@@ -1499,7 +1531,7 @@ const Automix = {
       tStart = res.tStart; tEnd = res.tEnd; tail = res.tail;
     }
     this.lastStyle = p.style; I._amFrom = p.inBeat;
-    this.trans = { O, I, tPrep, tStart, tEnd, L: p.ib ? p.ib.D : p.L, ib: !!p.ib, bd: u, style: p.style, kind: p.kind, oBpm: p.oBpm, iBpm: p.iBpm, tail };
+    this.trans = { O, I, tPrep, tStart, tEnd, L: p.ib ? p.ib.D : p.L, ib: !!p.ib, bd: u, style: p.style, kind: p.kind, oBpm: p.oBpm, iBpm: p.iBpm, tail, mult: p.mult, lock: (p.kind === 'blend' || !!p.ib) && p.diff <= 0.1 && !!(O.a.beatTimes || I.a.beatTimes) };
     this.plan = null;
   },
   // ingresso "Intro": il nuovo parte dall'intro mentre il vecchio continua ammorbidito (filtro + volume),
@@ -1813,6 +1845,10 @@ function updateDeckLive(d) {
   const Q = el._q || (el._q = { time: el.querySelector('.v.time'), el: el.querySelector('.elapsed'), bpm: el.querySelector('.bpm'), pv: el.querySelector('.pitchv'), sl: el.querySelector('.pitchSl'), ov: el.querySelector('.overview') });
   const setT = (n, v) => { if (n._v !== v) { n._v = v; n.textContent = v; } };
   setT(Q.time, '-' + fmtDur(Math.max(0, dur - p)));
+  // fine brano vicina e niente pronto a entrare: il tempo diventa ambra (30 s) e poi corallo (10 s), senza lampeggi
+  { const rem = dur - p, am = Automix.on && Automix.lead === d && (Automix.plan || Automix.trans), aud = d.ch.xf.gain.value * d.ch.fader.gain.value > 0.05;
+    const w = d.playing && dur && aud && !am && !(d.other.playing) ? (rem < 10 ? 2 : rem < 30 ? 1 : 0) : 0;
+    if (Q.time._w !== w) { Q.time._w = w; Q.time.classList.toggle('warn', w === 1); Q.time.classList.toggle('warn2', w === 2); } }
   setT(Q.el, fmtTime(p));
   setT(Q.bpm, d.a ? d.effBpm().toFixed(1) : '--.-');
   setT(Q.pv, ((d.rate - 1) * 100 >= 0 ? '+' : '') + ((d.rate - 1) * 100).toFixed(2) + '%');
@@ -2224,20 +2260,39 @@ function drawZoom(d, cv) {
   if (!d.buffer) { g.fillStyle = '#3a4152'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Deck ' + d.id + ': vuoto', 12, H / 2 + 4); return; }
   const p = d.pos, span = zoomSec * d.rate, t0 = p - span / 2, pxPerSec = W / span;
   if (d.a && d.a.wave) {
-    const wv = d.a.wave, fps = wv.fps, n = wv.low.length;
-    const step = Math.max(1, Math.round(devicePixelRatio));
-    for (let x = 0; x < W; x += step) {
-      const ta = t0 + x / pxPerSec, tb = t0 + (x + step) / pxPerSec;
-      let f0 = Math.floor(ta * fps), f1 = Math.max(f0 + 1, Math.floor(tb * fps));
-      if (f1 <= 0 || f0 >= n) continue;
-      f0 = Math.max(0, f0); f1 = Math.min(n, f1);
-      let l = 0, m = 0, h = 0; for (let f = f0; f < f1; f++) { if (wv.low[f] > l) l = wv.low[f]; if (wv.mid[f] > m) m = wv.mid[f]; if (wv.high[f] > h) h = wv.high[f]; }
-      drawCol(g, x, H, l, m, h, step, WAVE_PAL[d.id], x < W / 2);
+    // la forma d'onda si disegna una volta sola a pezzi (tile) e poi si sposta: sui PC lenti ridisegnare migliaia
+    // di colonne a ogni fotogramma blocca l'interfaccia. Il tempo cambiato (pitch, jog) allarga solo l'immagine.
+    const wv = d.a.wave, pps0 = W / zoomSec, TW = 1024;
+    const tk = `${d.track && d.track.id}|${W}|${H}|${zoomSec}|${d.id}|${wv.low.length}|${WAVE_PAL[d.id].join()}`;
+    if (!d._tiles || d._tiles.key !== tk) d._tiles = { key: tk, map: new Map() };
+    const tileT = TW / pps0, i0 = Math.floor(t0 / tileT), i1 = Math.floor((t0 + span) / tileT), sc = pxPerSec / pps0;
+    const tiles = [];
+    for (let i = Math.max(0, i0); i <= i1; i++) {
+      let tl = d._tiles.map.get(i);
+      if (!tl) {
+        tl = document.createElement('canvas'); tl.width = TW; tl.height = H; const tg = tl.getContext('2d');
+        const fps = wv.fps, n = wv.low.length, step = Math.max(1, Math.round(devicePixelRatio)), ts = i * tileT;
+        for (let x = 0; x < TW; x += step) {
+          let f0 = Math.floor((ts + x / pps0) * fps), f1 = Math.max(f0 + 1, Math.floor((ts + (x + step) / pps0) * fps));
+          if (f1 <= 0 || f0 >= n) continue; f0 = Math.max(0, f0); f1 = Math.min(n, f1);
+          let l = 0, m = 0, h = 0; for (let f = f0; f < f1; f++) { if (wv.low[f] > l) l = wv.low[f]; if (wv.mid[f] > m) m = wv.mid[f]; if (wv.high[f] > h) h = wv.high[f]; }
+          drawCol(tg, x, H, l, m, h, step, WAVE_PAL[d.id], false);
+        }
+        d._tiles.map.set(i, tl);
+        if (d._tiles.map.size > 14) d._tiles.map.delete(d._tiles.map.keys().next().value);
+      }
+      tiles.push([i, tl]);
+    }
+    // a sinistra della testina (già suonato) più tenue
+    for (const [x0, x1, al] of [[0, W / 2, 0.4], [W / 2, W, 1]]) {
+      g.save(); g.beginPath(); g.rect(x0, 0, x1 - x0, H); g.clip(); g.globalAlpha = al;
+      for (const [i, tl] of tiles) g.drawImage(tl, (i * tileT - t0) * pxPerSec, 0, TW * sc, H);
+      g.restore();
     }
     // griglia
-    const a = d.a, kA = Math.ceil((t0 - a.firstBeat) / a.beatLen), kB = Math.floor((t0 + span - a.firstBeat) / a.beatLen);
+    const a = d.a, kA = Math.ceil(gBeatOf(a, t0)), kB = Math.floor(gBeatOf(a, t0 + span));
     for (let k = kA; k <= kB; k++) {
-      const x = (a.firstBeat + k * a.beatLen - t0) * pxPerSec;
+      const x = (gPosOfBeat(a, k) - t0) * pxPerSec;
       const isBar = ((k - a.barOffset) % 4 + 4) % 4 === 0, isPhrase = ((k - a.phraseOffset) % 32 + 32) % 32 === 0;
       g.fillStyle = isPhrase ? 'rgba(255,255,255,.55)' : isBar ? 'rgba(255,255,255,.28)' : 'rgba(255,255,255,.09)';
       g.fillRect(x, 0, isPhrase ? 2 : 1, isPhrase ? H : isBar ? H * 0.16 : H * 0.08);
@@ -2678,6 +2733,8 @@ function init() {
   deckHtmlBind(decks.A); deckHtmlBind(decks.B); setFocusDeck(decks.A);
   bindMixer();
   Analyzer.init();
+  // "tempo originale": icona invece dello 0 (si capiva poco)
+  $$('.pitch .reset').forEach(b => { b.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg>'; b.setAttribute('aria-label', 'Tempo originale'); });
   updateDeckUI(decks.A); updateDeckUI(decks.B); updateCounts();
   Playlists.load().then(restoreLibrary);
   Midi.renderPanel();
@@ -2816,7 +2873,7 @@ function init() {
         const pb = pk.v.toFixed(1); if (pe._b !== pb) { pe._b = pb; pe.style.bottom = pb + '%'; pe.classList.toggle('hot', pk.v > 87.5); }
       }
       if (frame % 3 === 0) rangeFills();
-      if (frame % 2 === 0) SegInd.tick();
+      if (frame % 6 === 0) SegInd.tick();
       Coach.tick(); SetMemory.tick(); MixHud.tick(); SetHistory.tick();
     }
     requestAnimationFrame(loop);

@@ -45,10 +45,10 @@ function rig(name, saved) {
     for (let v = 0; v < 16384; v += 37) { r.send(0xB0, 0, v >> 7); r.send(0xB0, 0x20, v & 127); }
     await sleep(12); for (const x of seen) { if (x > prev + 1e-9) mono = false; prev = x; } ok('pitch a 14 bit: corsa senza scatti indietro', mono && seen.length > 400, seen.length + ' valori'); }
   // --- controllo imparato: usa da solo i 14 bit ---
-  let u = rig('Console Strana'); await u.Midi.init(true); u.Midi.startLearn('rate', 'A', 'x'); u.send(0xB0, 9, 64);
+  let u = rig('Console Strana'); await u.Midi.init(true); u.Midi.startLearn('rate', 'A', 'x'); u.send(0xB0, 9, 10); u.send(0xB0, 9, 64);
   const vals = new Set(); for (let v = 9000; v < 9400; v += 10) { u.send(0xB0, 9, v >> 7); u.send(0xB0, 41, v & 127); vals.add(u.decks.A.rateNow); } await sleep(12);
   ok('pitch imparato: risoluzione fine', vals.size > 25, vals.size + ' valori distinti');
-  let pb = rig('Console Strana'); await pb.Midi.init(true); pb.Midi.startLearn('rate', 'B', 'x'); pb.send(0xE1, 17, 64); pb.send(0xE1, 99, 0); await sleep(12);
+  let pb = rig('Console Strana'); await pb.Midi.init(true); pb.Midi.startLearn('rate', 'B', 'x'); pb.send(0xE1, 17, 64); pb.send(0xE1, 5, 0); pb.send(0xE1, 99, 0); await sleep(12);
   ok('pitch bend imparato', pb.decks.B.rateNow > 1.07, pb.decks.B.rateNow);
   let old = rig('Console Strana', { learned: { 'Console Strana|225|17': { a: 'rate', d: 'B' } } }); await old.Midi.init(true); old.send(0xE1, 3, 0); await sleep(12);
   ok('pitch bend imparato con la versione vecchia', old.decks.B.rateNow > 1.07);
@@ -69,6 +69,41 @@ function rig(name, saved) {
   { const j = rig('DDJ-FLX4'); await j.Midi.init(true); await sleep(150); j.sent.length = 0; j.decks.A.playing = true; await sleep(250); ok('luce PLAY accesa sulla console', j.sent.some((b) => b[0] === 0x90 && b[1] === 11 && b[2] === 127), JSON.stringify(j.sent));
     const n = j.sent.length; await sleep(300); ok('luci: niente messaggi se non cambia nulla', j.sent.length === n);
     const n2 = j.log.length; j.acc.outputs.get('2').send = (x) => j.send(...x); j.decks.A.playing = false; await sleep(150); j.decks.A.playing = true; await sleep(150); ok('eco delle luci (porte virtuali) ignorata', !j.log.slice(n2).includes('toggleA')); }
+  // --- configurazione guidata di una console sconosciuta ---
+  for (const kind of ['rel', 'pos14', 'pos14b', 'pos7', 'rel2']) {
+    const j = rig('PRIME 2 finta'); await j.Midi.init(true); const M = j.Midi; M.startGuide();
+    let home = 16000;
+    const spin = async (ch, turns) => { // un giro, piano-veloce-piano; la posizione riprende da dove si era fermata
+      const from = home; let p = from, last = p; const N = 120; const span = kind === 'pos7' ? 360 : 3600;
+      for (let i = 1; i <= N; i++) {
+        const f = (1 - Math.cos(Math.PI * i / N)) / 2, q = Math.round(from + turns * span * f), dl = q - last; last = q; p = ((q % 16384) + 16384) % 16384;
+        if (kind.startsWith('pos14')) { const h = [0xB0 | ch, 55, p >> 7], l = [0xB0 | ch, 77, p & 127]; for (const m of kind === 'pos14' ? [h, l] : [l, h]) j.send(...m); }
+        else if (kind === 'pos7') j.send(0xB0 | ch, 55, p & 127);
+        else { const x = Math.max(-60, Math.min(60, Math.round(dl / 2))); if (x) { if (kind === 'rel2') j.send(0xB0 | ch, 54, x > 0 ? 0 : 127); j.send(0xB0 | ch, 55, x & 127); } }
+      }
+      home = last;
+    };
+    const sweep = (st, no, two) => { for (let i = 0; i <= 127; i += 2) { j.send(st, no, i); if (two) j.send(st, no + 32, (i * 37) & 127); } };
+    let no = 1;
+    for (const ch of [0, 1]) {
+      for (const n of [1, 2, 3]) { j.send(0xB0 | ch, 99, 50 + n); j.send(0x90 | ch, n, 127); j.send(0x90 | ch, n, 0); } // play, cue, sync (con un cursore che trema in mezzo)
+      ok(kind + ': tocca al piatto', M.learn && M.learn.a === 'jog', M.learn && M.learn.a);
+      j.send(0x90 | ch, 40, 127); await spin(ch, 1); j.send(0x90 | ch, 40, 0); await sleep(760);
+      ok(kind + ': piatto capito', M.learn && M.learn.a === 'rate', M.learn && M.learn.a);
+      sweep(0xB0 | ch, 8, true); for (const n of [16, 17, 18, 19, 20]) sweep(0xB0 | ch, n);
+      M.guideGo(1); // niente filtro
+      for (const n of [32, 33, 34, 35]) { j.send(0x90 | ch, n, 127); j.send(0x90 | ch, n, 0); }
+      M.guideGo(1); M.guideGo(1);
+    }
+    ok(kind + ': resta il crossfader', M.learn && M.learn.a === 'xf', M.learn && M.learn.a); sweep(0xB0, 60);
+    ok(kind + ': finita', !M.guide && !M.learn);
+    const g = (k) => M.maps.get('L:PRIME 2 finta|' + k) || {};
+    ok(kind + ': comandi giusti', g('144|1').a === 'play' && g('145|2').a === 'cue' && g('145|2').d === 'B' && g('176|8').a === 'rate' && g('176|16').a === 'fader' && g('176|20').a === 'low' && g('144|35').a === 'hot4' && g('144|40').a === 'touch' && g('176|60').a === 'xf' && !g('176|40').a, [...M.maps].map(([k, m]) => k.split('|').slice(1).join('/') + '=' + m.a + (m.d || '')).join(' '));
+    let sum = 0; M.jog = (d, x) => { sum += x * (d.id === 'A' ? 1 : -1000); }; const tpr = M.turn['PRIME 2 finta'];
+    await spin(0, 1); const fw = sum / tpr; sum = 0; await spin(0, -1); const bw = sum / tpr;
+    ok(kind + ': un giro avanti e uno indietro', Math.abs(fw - 1) < 0.08 && Math.abs(bw + 1) < 0.08, fw.toFixed(3) + ' ' + bw.toFixed(3));
+    const again = rig('PRIME 2 finta', JSON.parse(JSON.stringify(j.env.saved))); await again.Midi.init(true); again.send(0x91, 1, 127); ok(kind + ': resta salvata', again.decks.B.playing);
+  }
   // --- scollegata ---
   { const j = rig('DDJ-FLX4'); await j.Midi.init(true); j.inp.state = 'disconnected'; j.acc.onstatechange(); ok('console staccata: avviso', j.log.some((x) => /scollegata/.test(x))); }
   console.log(bad ? bad + ' prove fallite' : 'tutte a posto'); process.exit(bad ? 1 : 0);

@@ -8,7 +8,7 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 let WS; try { WS = require('ws'); } catch (e) { WS = require('/home/claude/djapp/node_modules/ws'); }
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
-const PORT = +process.argv[2] || 8787, DELAY = +process.env.RT_DELAY || 0;
+const PORT = +process.argv[2] || 8787, DELAY = +process.env.RT_DELAY || 0, JIT = +process.env.RT_JITTER || 0;
 const files = {
   '/app': 'app/dist/index.html', '/t': 'site/public/t.html', '/link.js': 'app/src/link.js', '/logo.svg': 'site/public/logo.svg',
 };
@@ -23,7 +23,8 @@ const srv = http.createServer((q, r) => {
 const wss = new WS.WebSocketServer({ server: srv, path: '/socket' });
 const topics = new Map(); // topic -> Map(ws -> {key, meta, jref})
 let stats = { msgs: 0 };
-const out = (ws, m) => { stats.msgs++; const s = JSON.stringify(m); DELAY ? setTimeout(() => ws.readyState === 1 && ws.send(s), DELAY) : ws.readyState === 1 && ws.send(s); };
+// RT_JITTER: ritardo casuale in più per ogni messaggio (andata e ritorno diversi, come su 4G)
+const out = (ws, m) => { stats.msgs++; const s = JSON.stringify(m), d = DELAY + Math.random() * JIT; d ? setTimeout(() => ws.readyState === 1 && ws.send(s), d) : ws.readyState === 1 && ws.send(s); };
 function presState(t) { const o = {}; for (const [, c] of topics.get(t) || []) if (c.meta) o[c.key] = { metas: [Object.assign({ phx_ref: 'r' + c.key }, c.meta)] }; return o; }
 wss.on('connection', (ws) => {
   ws.on('message', (data) => {

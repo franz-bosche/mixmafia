@@ -40,7 +40,7 @@
     const me = opts.id || rid(10);
     const C = {
       topic: 'realtime:' + opts.topic, id: me, joined: false, peers: new Map(), pcs: new Map(), opts,
-      state: 'connecting',
+      state: 'connecting', q: [],
       _join() {
         this.jref = String(ref++);
         raw({ topic: this.topic, event: 'phx_join', join_ref: this.jref, ref: this.jref, access_token: ANON,
@@ -50,7 +50,7 @@
       _in(m) {
         const p = m.payload || {};
         if (m.event === 'phx_reply' && m.ref === this.jref) {
-          if (p.status === 'ok') { this.joined = true; this._track(); this._set(); } else { this.err = (p.response && (p.response.reason || p.response.message)) || 'join'; this._set(); }
+          if (p.status === 'ok') { this.joined = true; this._track(); this._set(); const q = this.q.filter((x) => Date.now() - x.t < 8000); this.q = []; for (const x of q) raw({ topic: this.topic, event: 'broadcast', ref: String(ref++), join_ref: this.jref, payload: { type: 'broadcast', event: 'm', payload: x.e } }); } else { this.err = (p.response && (p.response.reason || p.response.message)) || 'join'; this._set(); }
           return;
         }
         if (m.event === 'presence_state') { this.peers = new Map(); this._pres(p, {}); return; }
@@ -89,7 +89,8 @@
         const env = { ev, p, from: me, to: to || '' }, s = JSON.stringify(env);
         const targets = to ? [to] : Array.from(this.peers.keys()), slow = [];
         for (const k of targets) { const x = this.pcs.get(k); if (x && x.dc && x.dc.readyState === 'open' && s.length < 60000) { try { x.dc.send(s); continue; } catch (e) { } } slow.push(k); }
-        const rel = (e) => raw({ topic: this.topic, event: 'broadcast', ref: String(ref++), join_ref: this.jref, payload: { type: 'broadcast', event: 'm', payload: e } });
+        // se il server non c'è in questo momento, il messaggio aspetta (max 8 s) e parte appena si ricollega
+        const rel = (e) => { if (this.joined && raw({ topic: this.topic, event: 'broadcast', ref: String(ref++), join_ref: this.jref, payload: { type: 'broadcast', event: 'm', payload: e } })) return true; if (e.ev !== '__ping' && e.ev !== '__pong') { this.q.push({ e, t: Date.now() }); if (this.q.length > 60) this.q.shift(); } return false; };
         if (!targets.length) return rel(env);                       // nessuno ancora in stanza: lo lascia passare comunque
         if (slow.length === targets.length) return rel(env);
         for (const k of slow) rel(Object.assign({}, env, { to: k }));   // solo a chi non è diretto, per non arrivare due volte
@@ -139,9 +140,10 @@
       ping(k) { this.send('__ping', { t0: now() }, k); },
       _pong(k, p) {
         const t3 = now(), rtt = t3 - p.t0, off = p.t1 - (p.t0 + t3) / 2;
-        const c = this.clk.get(k) || { s: [] }; c.s.push({ rtt, off }); if (c.s.length > 16) c.s.shift();
-        const best = c.s.slice().sort((a, b) => a.rtt - b.rtt).slice(0, 3);
-        c.rtt = best[0].rtt; c.off = best.reduce((a, b) => a + b.off, 0) / best.length; c.at = t3;
+        const c = this.clk.get(k) || { s: [] }; c.s.push({ rtt, off }); if (c.s.length > 60) c.s.shift();
+        // il campione col giro più veloce è il più affidabile (errore al massimo metà della sua attesa in più)
+        const best = c.s.reduce((a, b) => (b.rtt < a.rtt ? b : a));
+        c.rtt = best.rtt; c.off = best.off; c.at = t3;
         this.clk.set(k, c);
       },
       // ora del peer k convertita nel mio orologio

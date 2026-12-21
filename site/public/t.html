@@ -187,7 +187,7 @@ input[type=range]::-moz-range-thumb{width:26px;height:26px;border-radius:50%;bac
   function paintLink() {
     const st = !host && link !== 'offline' && link !== 'connecting' ? 'connecting' : link;
     const el = $('#lnk'); if (el) el.innerHTML = `<span class="dot ${st}"></span>${host ? linkTxt[st] : link === 'offline' ? 'Senza rete' : 'Aspetto il computer…'}`;
-    app.classList.toggle('gone', !host || !S);
+    app.classList.toggle('gone', !host || !S || st === 'offline' || st === 'connecting');
   }
   // ---------- interfaccia ----------
   const sub = (t, extra) => [t.artist, t.bpm ? t.bpm.toFixed(0) + ' BPM' : (extra || '')].filter(Boolean).map(esc).join(' · ');

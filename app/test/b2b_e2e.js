@@ -26,10 +26,10 @@ const DIR = process.argv[2] || '/tmp/sim', PORT = 8900 + Math.floor(Math.random(
   const [H, G] = await Promise.all([pcPage('Vega', 'host'), pcPage('Marco', 'guest')]);
   const wf = (p, fn, ms = 6000, ...a) => p.waitForFunction(fn, { timeout: ms, polling: 100 }, ...a).then(() => true).catch(() => false);
   // stanza
-  await H.click('[data-cn="bHost"]');
+  await H.type('#bbPass', 'v1ga'); await H.click('[data-cn="bHost"]');
   const code = await H.evaluate(() => __dj.B2B.state.S.code);
-  ok(/^[A-Z2-9]{8}$/.test(code), 'codice stanza ' + code.slice(0, 4) + '-' + code.slice(4));
-  await G.type('#bbCode', (code.slice(0, 4) + '-' + code.slice(4)).toLowerCase());
+  ok(code === 'V1GA', 'password scelta: ' + code);
+  await G.type('#bbCode', 'v1ga');
   await G.click('[data-cn="bJoin"]');
   ok(await wf(H, () => document.querySelector('.bb-ask.in')), 'chi ospita vede "Marco vuole entrare"');
   await H.screenshot({ path: '/tmp/b2b_ask.png', clip: { x: 420, y: 0, width: 600, height: 120 } });
@@ -43,7 +43,7 @@ const DIR = process.argv[2] || '/tmp/sim', PORT = 8900 + Math.floor(Math.random(
   const T = await (await b.createBrowserContext()).newPage();
   await T.evaluateOnNewDocument((port, nop2p) => { if (location.protocol !== 'http:') return; localStorage.setItem('mm_rt', `ws://127.0.0.1:${port}/socket`); localStorage.setItem('mmProfile', JSON.stringify({ name: 'Terzo' })); if (nop2p) window.RTCPeerConnection = undefined; }, PORT, !!process.env.NOP2P);
   await T.goto(`http://127.0.0.1:${PORT}/app`); await T.waitForFunction(() => window.__dj && __dj.B2B, { timeout: 20000 });
-  await T.evaluate((c) => { document.querySelector('.tabs [data-tab="connect"]').click(); document.querySelector('#bbCode').value = c; document.querySelector('[data-cn="bJoin"]').click(); }, code);
+  await T.evaluate((c) => { document.querySelector('.tabs [data-tab="connect"]').click(); document.querySelector('#bbCode').value = c; document.querySelector('[data-cn="bJoin"]').click(); }, 'V1GA');
   ok(await wf(T, () => /piena/.test(document.querySelector('#tab-connect').textContent), 6000), 'terzo DJ: stanza già piena');
   await T.close();
   // Vega suona: Marco vede il deck C
@@ -52,6 +52,7 @@ const DIR = process.argv[2] || '/tmp/sim', PORT = 8900 + Math.floor(Math.random(
   console.log('     brani house', house.map((t) => t.title + ' ' + t.bpm.toFixed(1)).join(', '));
   await H.evaluate(async (id) => { const d = __dj.decks.A; await d.load(__dj.lib.tracks.find((t) => t.id === id)); d.play(); }, house[0].id);
   ok(await wf(G, (t) => { const e = document.querySelector('#b2bBar .bb-dk[data-id="C"]'); return e && e.classList.contains('play') && e.querySelector('.bb-t').textContent === t; }, 6000, house[0].title), 'deck C di Marco = deck A di Vega, in play');
+  if (process.env.DBG) { console.log('G', await G.evaluate(() => JSON.stringify({ l: __dj.B2B.linked, link: __dj.B2B.state.link, rem: __dj.B2B.state.remote, p: __dj.B2B.state.partner && __dj.B2B.state.partner.id }))); console.log('H', await H.evaluate(() => JSON.stringify({ l: __dj.B2B.linked, p: __dj.B2B.state.partner && __dj.B2B.state.partner.id, A: !!__dj.decks.A.track, pl: __dj.decks.A.playing }))); }
   await sleep(1200);
   await G.screenshot({ path: '/tmp/b2b_guest.png' });
   // SYNC di Marco sul brano di Vega

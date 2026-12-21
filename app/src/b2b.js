@@ -3,19 +3,18 @@
 // Dopo l'aggancio dal server i due PC si parlano diretti (WebRTC): ognuno suona dal suo PC nel suo canale del mixer,
 // vede i deck del socio come C e D, SYNC si aggancia al brano in onda del socio, coda jam condivisa e riordinabile.
 const B2B = (() => {
-  const ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const K = { sess: 'mm_b2b' };
+  const K = { sess: 'mm_b2b', jam: 'mm_b2b_jam', tries: 'mm_b2b_tries' };
   const COL = { C: '#b08cff', D: '#4fd1c5' };
   let C = null, S = null;           // S = { code, role:'host'|'guest' }
   let partner = null;               // { id, name, photo }
   let pend = [];                    // richieste di ingresso (solo host)
   let link = 'offline', status = '', jam = [], jamSeq = 1, remote = { A: null, B: null, at: 0 }, waves = {};
-  let knocked = null, timer = null, pingT = null, lastSent = 0, sig = '', bar = null, sugg = null, sentWave = {};
+  let jamV = 0, deckN = Date.now(), lastTry = '', lastPartner = null, knocked = null, declined = new Map(), findT = null, timer = null, pingT = null, lastSent = 0, sig = '', bar = null, sugg = null, sentWave = {};
   const now = () => MMLink.now();
   const linked = () => !!(C && partner);
-  const fmtCode = (c) => c.slice(0, 4) + '-' + c.slice(4);
-  const cleanCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/O/g, '0').replace(/I/g, '1').split('').filter((c) => ALPH.includes(c)).join('').slice(0, 8);
-  function newCode() { const b = new Uint8Array(8); crypto.getRandomValues(b); return Array.from(b, (x) => ALPH[x & 31]).join(''); }
+  const fmtCode = (c) => c;
+  // password scelta da chi apre la jam: lettere e numeri, da 4 a 12 (maiuscole e minuscole uguali)
+  const cleanCode = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const me = () => { const p = Profile.get(); return { name: p.name || 'DJ', photo: p.photo || '' }; };
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/feat\.?|ft\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 
@@ -26,19 +25,38 @@ const B2B = (() => {
   }
 
   // ---------- stanza ----------
-  function open(role, code) {
+  // id fisso per questa finestra: chi ricarica resta lo stesso DJ (e chi è stato rifiutato non può insistere cambiando id)
+  const tabId = () => { let v = sessionStorage.getItem('mm_b2b_id'); if (!v) { v = MMLink.rid(12); sessionStorage.setItem('mm_b2b_id', v); } return v; };
+  // appena collegati: 8 misure dell'orologio in 2 s, poi una ogni 1,5 s
+  const burst = (id) => { for (let i = 0; i < 8; i++) setTimeout(() => C && C.ping(id), i * 250); };
+  const save = () => { if (S) sessionStorage.setItem(K.sess, JSON.stringify(S)); };
+  const saveJam = () => { if (S && S.role === 'host') sessionStorage.setItem(K.jam, JSON.stringify(jam)); };
+  // prev: sessione salvata (ricaricamento della pagina): stesso ruolo, stessa password, stesso gettone per rientrare
+  function open(role, code, prev) {
     close(true);
-    S = { code, role }; knocked = null; sessionStorage.setItem(K.sess, JSON.stringify(S));
-    status = role === 'host' ? '' : 'Busso alla stanza…';
+    S = Object.assign({ code, role, t: Date.now(), since: Date.now() }, prev || {}, { since: Date.now() }); knocked = null; if (!prev) declined = new Map(); save();
+    if (role === 'host') jamV = Date.now();   // sempre crescente, anche dopo un ricaricamento
+    if (role === 'host') { try { jam = JSON.parse(sessionStorage.getItem(K.jam) || '[]'); } catch (e) { jam = []; } }
+    status = role === 'host' ? '' : 'Cerco la jam…';
+    clearTimeout(findT);
+    // nessuna jam con questa password: si torna ai campi, con il messaggio
+    if (role === 'guest' && !(prev && prev.tok)) findT = setTimeout(() => { if (S && S.role === 'guest' && !partner && !knocked) { const c = S.code; close(false); lastTry = c; status = `Nessuna jam aperta con la password «${c}». Controlla e riprova.`; paint(); } }, 5000);
     C = MMLink.join({
-      topic: 'mmb-' + code, role: role === 'host' ? 'host' : 'guest', meta: { dev: 'pc', name: me().name },
+      topic: 'mmb-' + code.toLowerCase(), role: role === 'host' ? 'host' : 'guest', id: tabId(), meta: { dev: 'pc', name: me().name, t: S.t },
       onPeers: (l) => {
         if (!S || !C) return;
-        const host = l.find((p) => p.role === 'host');
+        const hosts = l.filter((p) => p.role === 'host'), host = hosts[0];
+        if (S.role === 'host') {
+          // stessa password di un'altra jam già aperta: cede chi è arrivato dopo
+          const older = hosts.find((h) => (h.t || 0) < S.t || ((h.t || 0) === S.t && h.id < C.id));
+          if (older && !partner) { const c = S.code; close(false); status = `La password «${c}» è già usata da un'altra jam aperta: scegline un'altra.`; paint(); return; }
+        }
         if (S.role === 'guest') {
-          if (!host) { if (partner) { toast(partner.name + ' ha chiuso la stanza'); partner = null; } status = 'Aspetto che la stanza sia aperta…'; }
-          else if ((!partner || partner.id !== host.id) && knocked !== host.id) { partner = null; knocked = host.id; status = 'Aspetto che ti faccia entrare…'; C.send('knock', me(), host.id); }
-        } else if (partner && !l.some((p) => p.id === partner.id)) { toast(partner.name + ' è uscito dalla jam'); partner = null; remote = { A: null, B: null, at: 0 }; }
+          if (!host) { if (partner) { toast(partner.name + ' si è disconnesso: aspetto che rientri'); partner = null; } knocked = null; status = 'Cerco la jam…'; }
+          else if ((!partner || partner.id !== host.id) && knocked !== host.id) { partner = null; knocked = host.id; status = S.tok ? 'Rientro nella jam…' : 'Aspetto che ti faccia entrare…'; C.send('knock', Object.assign(me(), { tok: S.tok || '' }), host.id); }
+        } else if (partner && !l.some((p) => p.id === partner.id)) { toast(partner.name + ' si è disconnesso: aspetto che rientri'); lastPartner = partner; partner = null; remote = { A: null, B: null, at: 0 }; }
+        // il socio è tornato (rete caduta e ripresa): lo rifà entrare senza chiedere
+        else if (S.role === 'host' && !partner && lastPartner && S.ptok && l.some((p) => p.id === lastPartner.id)) { partner = lastPartner; lastPartner = null; C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), partner.id); sentWave = {}; burst(partner.id); toast(partner.name + ' è rientrato nella jam'); }
         pend = pend.filter((p) => l.some((x) => x.id === p.id));
         paint();
       },
@@ -46,14 +64,15 @@ const B2B = (() => {
       onMsg,
     });
     clearInterval(timer); timer = setInterval(tick, 100);
-    clearInterval(pingT); pingT = setInterval(() => partner && C.ping(partner.id), 1500);
+    // orologio: una misura ogni 0,4 s nel primo minuto con il socio, poi ogni secondo (si tiene la migliore degli ultimi 60)
+    clearInterval(pingT); let pk = 0; pingT = setInterval(() => { if (!partner) { pk = 0; return; } pk++; if (pk < 150 || pk % 3 === 0) C.ping(partner.id); }, 400);
     paint();
   }
   function close(silent) {
     if (C) { if (partner) C.send('bye', {}, partner.id); C.close(); }
-    C = null; partner = null; pend = []; remote = { A: null, B: null, at: 0 }; waves = {}; sentWave = {};
+    C = null; partner = null; lastPartner = null; pend = []; remote = { A: null, B: null, at: 0 }; waves = {}; sentWave = {};
     clearInterval(timer); clearInterval(pingT); timer = pingT = null;
-    if (!silent) { S = null; sessionStorage.removeItem(K.sess); jam = []; }
+    if (!silent) { S = null; sessionStorage.removeItem(K.sess); sessionStorage.removeItem(K.jam); jam = []; }
     for (const d of [decks.A, decks.B]) if (d._b2b) { d._b2b = null; d.syncOn = false; updateDeckUI(d); }
     paint();
   }
@@ -62,37 +81,45 @@ const B2B = (() => {
     // chi ospita: accetta solo "knock" da chi non è ancora dentro
     if (S.role === 'host' && (!partner || partner.id !== from)) {
       if (ev === 'knock') {
+        const r = { id: from, name: String(p.name || 'DJ').slice(0, 40), photo: okPhoto(p.photo) }, back = !!(p.tok && S.ptok && p.tok === S.ptok);
+        // lo stesso DJ che rientra (pagina ricaricata, rete tornata): dentro da solo, senza richiederlo
+        if (back) { partner = r; lastPartner = null; pend = pend.filter((x) => x.id !== from); C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), from); sentWave = {}; burst(from); toast(r.name + ' è rientrato nella jam'); paint(); return; }
         if (partner) { C.send('nope', { why: 'full' }, from); return; }
-        const r = { id: from, name: String(p.name || 'DJ').slice(0, 40), photo: okPhoto(p.photo) }, was = pend.some((x) => x.id === from);
+        if ((declined.get(from) || 0) > Date.now()) return;
+        if (pend.length >= 3 && !pend.some((x) => x.id === from)) { C.send('nope', { why: 'busy' }, from); return; }
+        const was = pend.some((x) => x.id === from);
         pend = pend.filter((x) => x.id !== from).concat(r); paint(); if (!was) ask(r);
       }
       return;
     }
-    if (S.role === 'guest' && ev === 'nope') { status = p.why === 'full' ? 'La stanza è già piena.' : 'Non ti ha fatto entrare.'; toast(status); paint(); return; }
+    if (S.role === 'guest' && ev === 'nope') { const m = p.why === 'full' ? 'La jam è già piena.' : p.why === 'busy' ? 'Troppe richieste in attesa: riprova tra poco.' : 'Non ti ha fatto entrare.'; lastTry = S.code; close(false); status = m; toast(m); paint(); return; }
     if (S.role === 'guest' && ev === 'welcome') {
       partner = { id: from, name: String(p.name || 'DJ').slice(0, 40), photo: okPhoto(p.photo) };
-      jam = Array.isArray(p.jam) ? p.jam : []; status = ''; toast('Sei nella jam di ' + partner.name);
-      C.send('prof', me(), from); C.ping(from); paint(); return;
+      const back = !!S.tok; S.tok = String(p.tok || ''); save();
+      jam = Array.isArray(p.jam) ? p.jam : []; jamV = p.v || 0; status = ''; toast((back ? 'Di nuovo nella jam di ' : 'Sei nella jam di ') + partner.name);
+      C.send('prof', me(), from); burst(from); paint(); return;
     }
     if (!partner || from !== partner.id) return;
     switch (ev) {
-      case 'decks': remote = { A: p.A, B: p.B, at: now(), from }; if (bar) paintBar(); break;
+      // il socio pensava di essersi perso (rete) ma per me è ancora dentro: gli ridico benvenuto
+      case 'knock': if (S.role === 'host' && p.tok && p.tok === S.ptok) { C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), from); sentWave = {}; } break;
+      case 'decks': if (p.n != null && remote.n != null && p.n <= remote.n) break; remote = { A: p.A, B: p.B, at: now(), from, n: p.n }; if (bar) paintBar(); break;
       case 'wave': if (p && p.k) waves[p.d] = p; break;
       case 'prof': partner.name = String(p.name || 'DJ').slice(0, 40); partner.photo = okPhoto(p.photo); paint(); break;
-      case 'jam': jam = p.list || []; paintJam(); break;
+      case 'jam': if (p.v != null && p.v < jamV) break; jamV = p.v || 0; jam = p.list || []; paintJam(); break;  // in ordine: un messaggio vecchio arrivato tardi non sovrascrive
       case 'jop': if (S.role === 'host') jamOp(p, partner); break;
-      case 'bye': toast(partner.name + ' è uscito dalla jam'); if (S.role === 'guest') { partner = null; status = 'La stanza è stata chiusa.'; close(true); S = null; sessionStorage.removeItem(K.sess); } else { partner = null; } paint(); break;
+      case 'bye': toast(partner.name + ' è uscito dalla jam'); if (S.role === 'host') { S.ptok = null; lastPartner = null; save(); } if (S.role === 'guest') { partner = null; status = 'La stanza è stata chiusa.'; close(true); S = null; sessionStorage.removeItem(K.sess); } else { partner = null; } paint(); break;
     }
   }
   const okPhoto = (s) => (typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length < 90000) ? s : '';
   function accept(id) {
     const r = pend.find((x) => x.id === id); if (!r || partner) return;
-    partner = r; pend = pend.filter((x) => x.id !== id);
-    C.send('welcome', Object.assign(me(), { jam }), id);
+    partner = r; pend = pend.filter((x) => x.id !== id); S.ptok = MMLink.rid(16); save();
+    C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), id);
     for (const x of pend) C.send('nope', { why: 'full' }, x.id); pend = [];
-    sentWave = {}; C.ping(id); hideAsk(); toast(partner.name + ' è nella jam'); paint();
+    sentWave = {}; burst(id); hideAsk(); toast(partner.name + ' è nella jam'); paint();
   }
-  function decline(id) { C.send('nope', {}, id); pend = pend.filter((x) => x.id !== id); hideAsk(); paint(); }
+  function decline(id) { declined.set(id, Date.now() + 60000); C.send('nope', {}, id); pend = pend.filter((x) => x.id !== id); hideAsk(); paint(); }
   // richiesta di ingresso: piccolo riquadro in alto, discreto ma da non perdere
   let askEl = null;
   function ask(r) {
@@ -126,7 +153,7 @@ const B2B = (() => {
     const st = { A: deckInfo(decks.A), B: deckInfo(decks.B) };
     const s2 = JSON.stringify([st.A && [st.A.k, st.A.play, st.A.air, st.A.rate], st.B && [st.B.k, st.B.play, st.B.air, st.B.rate]]);
     // diretto: 5 volte al secondo; dal server: quando cambia qualcosa e ogni 2 s (il socio fa scorrere il tempo da solo)
-    if ((direct && T - lastSent >= 190) || s2 !== sig || T - lastSent > 2000) { sig = s2; lastSent = T; C.send('decks', st, partner.id); }
+    if ((direct && T - lastSent >= 190) || s2 !== sig || T - lastSent > 2000) { sig = s2; lastSent = T; st.n = ++deckN; C.send('decks', st, partner.id); }
     for (const d of [decks.A, decks.B]) { const k = d.track && d.a ? (d.track.key || String(d.track.id)) : null; if (k && sentWave[d.id] !== k) { const w = waveOf(d); if (w) { sentWave[d.id] = k; C.send('wave', { d: d.id, k, w }, partner.id); } } }
     if (S.role === 'host') autoPlayed();
   }
@@ -170,7 +197,8 @@ const B2B = (() => {
     for (const d of [decks.A, decks.B]) {
       if (!d._b2b) continue;
       const R = remote[d._b2b.id] && Object.assign({ id: d._b2b.id }, remote[d._b2b.id]);
-      if (!d.syncOn || !linked() || !R || !R.play || !d.playing || (d.other.playing && d.other.a)) { if (!d.syncOn || !linked()) d._b2b = null; continue; }
+      // rete giù un attimo: tiene il tempo che ha e riaggancia la fase appena il socio torna
+      if (!d.syncOn || !C || !linked() || !R || !R.play || !d.playing || (d.other.playing && d.other.a)) { if (!d.syncOn || !C) d._b2b = null; continue; }
       const target = bestTempoRatio(R.eff, d.a.bpm).r;
       if (now() - lockT < 240) continue;
       lockT = now();
@@ -194,8 +222,8 @@ const B2B = (() => {
     else if (op.op === 'rm' && i >= 0) jam.splice(i, 1);
     else if (op.op === 'played' && i >= 0) jam[i].played = true;
     if (jam.length > 200) jam = jam.slice(-200);
-    if (partner) C.send('jam', { list: jam }, partner.id);
-    paintJam();
+    jamV++; if (partner) C.send('jam', { list: jam, v: jamV }, partner.id);
+    saveJam(); paintJam();
   }
   // le modifiche si vedono subito anche da chi le fa; chi ospita poi rimanda la coda giusta a tutti e due
   function jamDo(op) { if (S.role === 'host') jamOp(op, null); else { applyLocal(op); C.send('jop', op, partner && partner.id); } }
@@ -296,14 +324,15 @@ const B2B = (() => {
     const avs = (list) => `<span class="bb-avs">${list.map((p) => Profile.avatar(p, 'sm')).join('')}</span>`;
     if (!C) return `<div class="cn-sec bb-sec"><div class="cn-h">${LINK_ICONS.b2b}<b>B2B</b></div>
       <div class="hint">Suonate in due, ognuno dal suo PC: vedi i deck del socio come C e D, il SYNC va a tempo col suo brano e la coda è condivisa come una jam.</div>
-      <div class="bb-row"><button class="primary" data-cn="bHost">Apri una stanza</button></div>
-      <div class="bb-row"><input id="bbCode" class="bb-code-in" placeholder="Codice del socio" maxlength="9" autocomplete="off" spellcheck="false"><button data-cn="bJoin">Entra</button></div>
+      <div class="bb-row"><input id="bbPass" class="bb-code-in" placeholder="Scegli una password, es. 1234" maxlength="12" autocomplete="off" spellcheck="false"><button class="primary" data-cn="bHost">Apri la jam</button></div>
+      <div class="bb-row"><input id="bbCode" class="bb-code-in" placeholder="Password del socio" maxlength="12" autocomplete="off" spellcheck="false" value="${escapeHtml(lastTry)}"><button data-cn="bJoin">Entra</button></div>
+      <div class="hint">La password vale solo finché la jam è aperta. Chi la apre fa comunque entrare il socio con un tocco.</div>
       ${status ? `<div class="hint warn">${escapeHtml(status)}</div>` : ''}</div>`;
     const lk = { direct: ['ok', 'Diretto'], relay: ['ok2', 'Via internet'], connecting: ['wait', 'Mi collego…'], offline: ['bad', 'Senza rete'] }[link] || ['wait', ''];
     let h = `<div class="cn-sec bb-sec"><div class="cn-h">${LINK_ICONS.b2b}<b>B2B</b>${partner ? avs([me(), partner]) : ''}<span class="cn-live">${partner ? 'in jam' : 'aperta'}</span></div>`;
-    if (S.role === 'host') h += `<div class="bb-code"><span>Codice stanza</span><b data-cn="bCopy" title="Copia">${fmtCode(S.code)}</b></div>`;
+    if (S.role === 'host') h += `<div class="bb-code"><span>Password della jam</span><b data-cn="bCopy" title="Copia">${escapeHtml(fmtCode(S.code))}</b></div>`;
     if (!partner) {
-      h += S.role === 'host' ? `<div class="hint">Detta il codice al socio: lo scrive in <i>Collega → B2B → Entra</i> sul suo PC. Poi lo fai entrare tu.</div>` : `<div class="cn-peer muted"><span class="cn-dot wait"></span><span class="grow">${escapeHtml(status || 'In attesa…')}</span></div>`;
+      h += S.role === 'host' ? `<div class="hint">Detta la password al socio: la scrive in <i>Collega → B2B</i> sul suo PC e preme Entra. Poi lo fai entrare tu.</div>` : `<div class="cn-peer muted"><span class="cn-dot wait"></span><span class="grow">${escapeHtml(status || 'In attesa…')}</span></div>`;
       for (const r of pend) h += `<div class="bb-pend">${Profile.avatar(r, 'sm')}<span class="grow">${escapeHtml(r.name)}</span><button data-cn="bNo" data-id="${r.id}">Rifiuta</button><button class="primary" data-cn="bOk" data-id="${r.id}">Fai entrare</button></div>`;
     } else {
       h += `<div class="cn-peer"><span class="cn-dot ${lk[0]}"></span><span class="grow">Con <b>${escapeHtml(partner.name)}</b> · ${lk[1]}</span>${S.role === 'guest' ? '<span class="hint">tiene il tempo lui</span>' : '<span class="hint">tieni tu il tempo</span>'}</div>`;
@@ -354,10 +383,17 @@ const B2B = (() => {
   }
 
   async function click(a, b) {
-    if (a === 'bHost') { open('host', newCode()); return; }
-    if (a === 'bJoin') { const inp = $('#bbCode'); const c = cleanCode(inp && inp.value); if (c.length !== 8) { toast('Il codice ha 8 caratteri, es. K7QX-M2PA'); return; } open('guest', c); return; }
+    if (a === 'bHost') { const c = cleanCode($('#bbPass') && $('#bbPass').value); if (c.length < 4) { toast('Scegli una password di almeno 4 lettere o numeri'); return; } status = ''; open('host', c); return; }
+    if (a === 'bJoin') {
+      const c = cleanCode($('#bbCode') && $('#bbCode').value); if (c.length < 4) { toast('Scrivi la password della jam (almeno 4 caratteri)'); return; }
+      // al massimo 6 tentativi al minuto
+      let tr = []; try { tr = JSON.parse(sessionStorage.getItem(K.tries) || '[]').filter((t) => Date.now() - t < 60000); } catch (e) { }
+      if (tr.length >= 6) { toast('Troppi tentativi: riprova tra un minuto'); return; }
+      tr.push(Date.now()); sessionStorage.setItem(K.tries, JSON.stringify(tr));
+      open('guest', c); return;
+    }
     if (a === 'bLeave') { close(false); return; }
-    if (a === 'bCopy') { try { await navigator.clipboard.writeText(fmtCode(S.code)); toast('Codice copiato'); } catch (e) { } return; }
+    if (a === 'bCopy') { try { await navigator.clipboard.writeText(fmtCode(S.code)); toast('Password copiata'); } catch (e) { } return; }
     if (a === 'bOk') return accept(b.dataset.id);
     if (a === 'bNo') return decline(b.dataset.id);
     if (a === 'bAddSel') { if (!lib.sel) { toast('Seleziona un brano in libreria'); return; } addTrack(lib.sel); return; }
@@ -369,7 +405,7 @@ const B2B = (() => {
   function profileChanged() { if (partner) C.send('prof', me(), partner.id); if (C) C.setMeta({ name: me().name }); }
   function init() {
     bindDrag();
-    try { const s = JSON.parse(sessionStorage.getItem(K.sess) || 'null'); if (s && s.code) open(s.role, s.code); } catch (e) { }
+    try { const s = JSON.parse(sessionStorage.getItem(K.sess) || 'null'); if (s && s.code) open(s.role, s.code, s); } catch (e) { }
   }
   return { init, click, html, profileChanged, get active() { return !!C; }, get linked() { return linked(); }, get state() { return { S, partner, link, jam, remote, pend }; }, rNow, phaseErr, rAir, accept, addTrack, jamDo, suggest, cleanCode };
 })();

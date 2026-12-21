@@ -227,7 +227,7 @@ const Connect = {
       if (window.B2B) B2B.click(a, b);
     });
     this.body.addEventListener('change', (e) => { if (e.target.id === 'cnName') Profile.set('name', e.target.value.trim().slice(0, 40)); });
-    this.body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'cnName') e.target.blur(); if (e.key === 'Enter' && e.target.id === 'bbCode') B2B.click('bJoin'); e.stopPropagation(); });
+    this.body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'cnName') e.target.blur(); if (e.key === 'Enter' && e.target.id === 'bbCode') B2B.click('bJoin'); if (e.key === 'Enter' && e.target.id === 'bbPass') B2B.click('bHost'); e.stopPropagation(); });
   },
   visible() { return this.body && !this.body.hidden; },
   render() {

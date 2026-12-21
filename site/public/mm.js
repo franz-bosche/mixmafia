@@ -5,6 +5,8 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 export const API = 'https://tvqrqhqhebqvltjiulwx.supabase.co/functions/v1/api';
 export const cfg = await fetch(API + '/config').then((r) => r.json());
 export const sb = createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true } });
+// L'email per cambiare password si apre spesso su un altro dispositivo: qui serve un link che non dipende dal browser che l'ha chiesto.
+export const askReset = (email, redirectTo) => createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, { auth: { flowType: 'implicit', storageKey: 'mm-reset', persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } }).auth.resetPasswordForEmail(email, { redirectTo });
 export const $ = (s) => document.querySelector(s);
 
 export async function session() {

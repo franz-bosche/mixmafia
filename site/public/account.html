@@ -55,6 +55,24 @@
     </div>
   </section>
 
+  <!-- nuova password: ci si arriva dal link nell'email -->
+  <section id="reset" class="auth hidden" aria-labelledby="resetTitle">
+    <div class="auth-glow" aria-hidden="true"></div>
+    <div class="auth-card">
+      <div class="auth-brand"><img src="/logo.svg" alt=""><span>MixMafia</span></div>
+      <h2 id="resetTitle">Scegli la nuova password</h2>
+      <p class="auth-sub" id="resetSub"></p>
+      <form id="resetForm">
+        <input id="resetMail" type="email" autocomplete="username" readonly hidden>
+        <label for="newPw">Nuova password <button type="button" id="pwShow" class="auth-forgot" aria-pressed="false" aria-controls="newPw">Mostra</button></label>
+        <input id="newPw" type="password" autocomplete="new-password" minlength="8" placeholder="Almeno 8 caratteri" required>
+        <button class="btn grad auth-go" id="resetBtn" type="submit">Salva password</button>
+      </form>
+      <div class="msg" id="resetMsg" role="status"></div>
+      <p class="auth-foot"><a href="#" id="resetSkip">Entra senza cambiarla</a></p>
+    </div>
+  </section>
+
   <!-- area personale: si apre sulle cose che servono per suonare, il resto sta nel menu della foto -->
   <main id="me" class="me hidden">
     <section class="view" data-view="home" aria-labelledby="hHome" hidden>

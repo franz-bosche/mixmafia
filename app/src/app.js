@@ -1074,7 +1074,33 @@ const CUT_STYLES = ['slam', 'silence', 'echo', 'looproll', 'backspin', 'brake', 
 const Automix = {
   fxChoice: 'looproll', oneShot: false, lastStyle: null,
   on: false, queue: [], lead: null, plan: null, trans: null, timer: null, played: new Set(), firstMix: false,
-  get L() { return +$('#amLen').value; },
+  get L() { const v = $('#amLen').value; return v === 'auto' ? 'auto' : +v; },
+  // drop del brano guardando i bassi nella wave: la prima battuta in cui i bassi entrano pieni (e prima erano bassi),
+  // vicino alla fine dell'intro stimata a frasi. Precisione al beat (allineato alla battuta).
+  dropOf(b) {
+    if (b._drop != null) return b._drop;
+    const base = b.introEnd < b.nBeats * 0.5 ? b.introEnd : b.mixIn, lb = b.lowBeats;
+    if (!lb || lb.length < 32) return (b._drop = base);
+    const srt = Array.from(lb).sort((x, y) => x - y), hi = srt[Math.floor(srt.length * 0.75)] || 1;
+    const from = Math.max(b.mixIn + 4, base - 32), to = Math.min(b.nBeats - 9, base + 32);
+    let best = base, bestS = -1;
+    for (let k = b.barOffset + Math.ceil((from - b.barOffset) / 4) * 4; k <= to; k += 4) {
+      let aft = 0, bef = 0; for (let j = 0; j < 8; j++) aft += lb[k + j]; aft /= 8; for (let j = 1; j <= 4; j++) bef += lb[k - j]; bef /= 4;
+      if (aft < hi * 0.75 || bef > aft * 0.6) continue;
+      const s = (aft - bef) / hi - Math.abs(k - base) / 96 + (((k - b.phraseOffset) % 16 + 16) % 16 === 0 ? 0.15 : 0);
+      if (s > bestS) { bestS = s; best = k; }
+    }
+    return (b._drop = best);
+  },
+  // quanti beat dura il blend: 32 se i brani si sposano bene e c'è spazio, 16 di solito, 8 se c'è poco tempo o poco feeling
+  autoLen(O, I, p) {
+    const a = O.a, b = I.a, drop = p.drop;
+    let L = p.keyS >= 0.8 && p.diff <= 0.03 ? 32 : p.keyS >= 0.4 && p.diff <= 0.06 ? 16 : 8;
+    if (p.pace === 'fast') L = Math.min(L, 16);
+    const intro = drop - b.mixIn; // il blend ideale finisce sul drop del nuovo: serve intro sufficiente
+    while (L > 8 && intro < L) L /= 2;
+    return L;
+  },
   add(t) { if (!t) return; this.queue.push(t); this.renderQueue(); if (this.on && !this.plan && !this.trans) this.prepareNext(); },
   addMany(list) { list.forEach(t => this.queue.push(t)); this.renderQueue(); if (this.on && !this.plan && !this.trans) this.prepareNext(); },
   remove(i) { this.queue.splice(i, 1); this.renderQueue(); },
@@ -1251,6 +1277,7 @@ const Automix = {
     const kr = compat({ bpm: b.bpm, key: a.key, energy: a.energy }, { bpm: b.bpm, key: b.key, energy: b.energy }).key;
     const iFull = (b.introEnd - b.mixIn) < 8;
     const pace = this.pace(O, I), sctx = { pace, keyS: kr.s };
+    const drop = this.dropOf(b);
     const base = a.phraseOffset % 16;
     const ceil16 = (k) => base + Math.ceil((k - base) / 16) * 16, floor16 = (k) => base + Math.floor((k - base) / 16) * 16;
     const endBeat = a.lastSoundBeat;
@@ -1258,7 +1285,8 @@ const Automix = {
     let style = this.chooseStyle(sel, diff, false, iFull, sctx);
     const fxInfo = () => fxById(style);
     const leadBeats = () => { const f = fxInfo(); if (f.kind === 'blend') return diff < 0.005 ? 0 : 16; if (style === 'looproll') return diff <= 0.2 && diff >= 0.005 ? 8 : 0; return f.beats + 4; };
-    let L = fxInfo().kind === 'blend' ? (pace === 'fast' ? Math.min(this.L, 16) : this.L) : 0;
+    const Lsel = this.L, autoL = Lsel === 'auto' ? this.autoLen(O, I, { drop, keyS: kr.s, diff, pace }) : null;
+    let L = fxInfo().kind === 'blend' ? (autoL || (pace === 'fast' ? Math.min(Lsel, 16) : Lsel)) : 0;
     let minStart = curBeat + leadBeats() + 4;
     if (mode !== 'now') {
       // il brano deve farsi sentire: dopo il drop (almeno 8 battute oltre l'intro), almeno 64 beat da quando è entrato e almeno 1'20"
@@ -1309,9 +1337,10 @@ const Automix = {
     const oBreak = a.lowBeats ? a.lowBeats[Math.min(a.nBeats - 1, m)] < 120 : false;
     if (sel === 'auto') style = this.chooseStyle(sel, diff, oBreak, iFull, sctx);
     const f = fxInfo();
-    if (f.kind === 'blend' && L && m + L > endBeat) L = Math.max(8, Math.floor((endBeat - m) / 4) * 4);
+    if (f.kind === 'blend' && !L) L = autoL || (Lsel === 'auto' ? 16 : Lsel);
+    if (f.kind === 'blend' && L && m + L > endBeat) L = Math.max(8, Math.floor((endBeat - m) / 8) * 8);
+    if (f.kind === 'blend' && mode !== 'now' && where) where += ` · ${L} beat`;
     // ingresso: il drop del nuovo cade alla fine della transizione, al suo BPM originale
-    const drop = b.introEnd < b.nBeats * 0.5 ? b.introEnd : b.mixIn;
     let inBeat = f.kind === 'blend' ? (drop - L >= b.mixIn ? drop - L : b.mixIn) : drop;
     // ingresso scelto dall'utente per questo brano
     const ent = (I.track && I.track.entry) || 'auto';
@@ -1332,7 +1361,7 @@ const Automix = {
       if (mode !== 'now') where = (where || '') + ' · intro fusa';
     }
     return { m, L, R, E: f.kind === 'fx' ? f.beats : 0,
-      inBeat, rO, mult: t.mult, oBpm, iBpm: b.bpm, diff, style, kind: f.kind, where, keyLabel: kr.label, mode, sel, ib, pace };
+      inBeat, rO, mult: t.mult, oBpm, iBpm: b.bpm, diff, style, kind: f.kind, where, keyLabel: kr.label, mode, sel, ib, pace, drop };
   },
   mixNow() {
     if (!this.on) { toast('Avvia prima l\'Automix'); return; }
@@ -1378,7 +1407,8 @@ const Automix = {
     const curve = (from, to, shape) => { const n = 64, a = new Float32Array(n); for (let i = 0; i < n; i++) { const x = i / (n - 1); const y = shape === 'sin' ? Math.sin(x * Math.PI / 2) : shape === 'cos' ? Math.cos((1 - x) * Math.PI / 2) : x; a[i] = from + (to - from) * y; } return a; };
     const playI = (when, beat) => { const pos = I.posOfBeat(beat); I.play(when + Math.max(0, -pos), Math.max(0, pos)); };
     const cutO = (at, dur) => { co.autoGain.gain.setValueAtTime(1, Math.max(now, at - (dur || 0.02))); co.autoGain.gain.linearRampToValueAtTime(0, at); };
-    const bassIn = (at) => { ci.autoLow.gain.setValueAtTime(-40, Math.max(now, at - u * 0.25)); ci.autoLow.gain.linearRampToValueAtTime(0, at + 0.02); };
+    // scambio dei bassi secco sul primo beat della battuta (come con le manopole su una console): ~15 ms
+    const bassIn = (at) => { ci.autoLow.gain.setValueAtTime(-40, Math.max(now, at - 0.012)); ci.autoLow.gain.linearRampToValueAtTime(0, at + 0.015); };
     let tStart, tEnd, tail = 0;
     if (p.ib) {
       const r = this.introBlend(O, I, p, tPrep, u, { now, playI, curve, bassIn });
@@ -1388,7 +1418,19 @@ const Automix = {
       tStart = this.rampOut(O, tPrep, p.R, p.rO);
       const L = p.L, tB = (k) => tStart + k * u, half = tB(L / 2); tEnd = tB(L);
       playI(tStart, p.inBeat);
-      const bassSwap = (at) => { co.autoLow.gain.setValueAtTime(0, at - u * 0.5); co.autoLow.gain.linearRampToValueAtTime(-40, at + u * 0.25); bassIn(at); };
+      const bassSwap = (at) => { co.autoLow.gain.setValueAtTime(0, at - 0.03); co.autoLow.gain.linearRampToValueAtTime(-40, at + 0.008); bassIn(at); };
+      // niente due voci insieme: con gli stems la voce del nuovo resta bassa fino allo scambio, poi è il vecchio a perderla;
+      // senza stems si gioca con i medi (dove sta la voce)
+      const vocalGuard = (at) => {
+        if (co.stems && ci.stems && Stems.ok) {
+          const later = (t, fn) => setTimeout(fn, Math.max(0, (t - ctx.currentTime) * 1000));
+          ci.setStems(0.2, 1); later(at - u, () => co.setStems(0.25, 1)); later(at, () => ci.setStems(1, 1));
+          this._stemsRestore = [co, ci];
+        } else {
+          ci.autoMid.gain.setValueAtTime(-10, now); ci.autoMid.gain.setValueAtTime(-10, at - u); ci.autoMid.gain.linearRampToValueAtTime(0, at);
+          co.autoMid.gain.setValueAtTime(0, at - u); co.autoMid.gain.linearRampToValueAtTime(-10, at);
+        }
+      };
       if (p.style === 'vocalswap' && !Stems.ok) p.style = 'bassswap';
       const eqSwap = (pi, po, at, w) => { pi.setValueAtTime(-30, Math.max(now, at - w)); pi.linearRampToValueAtTime(0, at + w * 0.2); po.setValueAtTime(0, Math.max(now, at - w * 0.2)); po.linearRampToValueAtTime(-30, at + w); };
       if (p.style === 'eqblend') {
@@ -1414,13 +1456,13 @@ const Automix = {
         this._stemsRestore = [co, ci];
       } else if (p.style === 'bassswap') {
         ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, half - tStart - 0.01);
-        bassSwap(half);
+        bassSwap(half); if (L >= 16) vocalGuard(half);
         // il vecchio resta più a lungo, poi esce con un filtro leggero
         co.autoGain.gain.setValueAtTime(1, tB(L * 0.7)); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(L * 0.7), tEnd - tB(L * 0.7));
         co.autoHP.frequency.setValueAtTime(10, tB(L * 0.6)); co.autoHP.frequency.exponentialRampToValueAtTime(300, tEnd);
       } else if (p.style === 'breakdown') {
         ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, tB(L * 0.6) - tStart);
-        bassSwap(half);
+        bassSwap(half); if (L >= 16) vocalGuard(half);
         co.autoGain.gain.setValueAtTime(1, tB(L * 0.5)); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(L * 0.5), tEnd - tB(L * 0.5));
       } else { // xfilter
         ci.autoLP.frequency.setValueAtTime(250, now); ci.autoLP.frequency.setValueAtTime(250, tStart); ci.autoLP.frequency.exponentialRampToValueAtTime(20000, half);

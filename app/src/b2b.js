@@ -1,5 +1,5 @@
 // ======================= Modalità B2B (jam tra due DJ con MixMafia) =======================
-// Uno apre la stanza (è il master: tiene il tempo e la coda), l'altro entra col codice e chi ospita lo fa entrare.
+// Uno apre la stanza (è il master: tiene il tempo e la coda), l'altro scrive lo stesso codice ed entra subito.
 // Dopo l'aggancio dal server i due PC si parlano diretti (WebRTC): ognuno suona dal suo PC nel suo canale del mixer,
 // vede i deck del socio come C e D, SYNC si aggancia al brano in onda del socio, coda jam condivisa e riordinabile.
 const B2B = (() => {
@@ -7,13 +7,14 @@ const B2B = (() => {
   const COL = { C: '#b08cff', D: '#4fd1c5' };
   let C = null, S = null;           // S = { code, role:'host'|'guest' }
   let partner = null;               // { id, name, photo }
-  let pend = [];                    // richieste di ingresso (solo host)
+  let pend = [], pendT = null, goneAt = 0; // chi ha il codice giusto ma aspetta che scada il posto tenuto al socio caduto (solo host)
+  const HOLD = 15000;               // ms in cui il posto resta al socio che ha perso la rete o ricaricato
   let link = 'offline', status = '', jam = [], jamSeq = 1, remote = { A: null, B: null, at: 0 }, waves = {};
-  let jamV = 0, deckN = Date.now(), lastTry = '', lastPartner = null, knocked = null, declined = new Map(), findT = null, timer = null, pingT = null, lastSent = 0, sig = '', bar = null, sugg = null, sentWave = {};
+  let jamV = 0, deckN = Date.now(), lastTry = '', lastPartner = null, knocked = null, banned = new Set(), findT = null, timer = null, pingT = null, lastSent = 0, sig = '', bar = null, sugg = null, sentWave = {};
   const now = () => MMLink.now();
   const linked = () => !!(C && partner);
   const fmtCode = (c) => c;
-  // password scelta da chi apre la jam: lettere e numeri, da 4 a 12 (maiuscole e minuscole uguali)
+  // codice scelto da chi crea la jam: lettere e numeri, da 4 a 12 (maiuscole e minuscole uguali)
   const cleanCode = (s) => String(s || '').toUpperCase().normalize('NFD').replace(/[^A-Z0-9]/g, '').slice(0, 12);
   const me = () => { const p = Profile.get(); return { name: p.name || 'DJ', photo: p.photo || '' }; };
   const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\(.*?\)|\[.*?\]/g, ' ').replace(/feat\.?|ft\.?/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -25,38 +26,39 @@ const B2B = (() => {
   }
 
   // ---------- stanza ----------
-  // id fisso per questa finestra: chi ricarica resta lo stesso DJ (e chi è stato rifiutato non può insistere cambiando id)
+  // id fisso per questa finestra: chi ricarica resta lo stesso DJ (e chi è stato fatto uscire non rientra ricaricando)
   const tabId = () => { let v = sessionStorage.getItem('mm_b2b_id'); if (!v) { v = MMLink.rid(12); sessionStorage.setItem('mm_b2b_id', v); } return v; };
   // appena collegati: 8 misure dell'orologio in 2 s, poi una ogni 1,5 s
   const burst = (id) => { for (let i = 0; i < 8; i++) setTimeout(() => C && C.ping(id), i * 250); };
   const save = () => { if (S) sessionStorage.setItem(K.sess, JSON.stringify(S)); };
   const saveJam = () => { if (S && S.role === 'host') sessionStorage.setItem(K.jam, JSON.stringify(jam)); };
-  // prev: sessione salvata (ricaricamento della pagina): stesso ruolo, stessa password, stesso gettone per rientrare
+  // prev: sessione salvata (ricaricamento della pagina): stesso ruolo, stesso codice, stesso gettone per rientrare
   function open(role, code, prev) {
     close(true);
-    S = Object.assign({ code, role, t: Date.now(), since: Date.now() }, prev || {}, { since: Date.now() }); knocked = null; if (!prev) declined = new Map(); save();
-    if (role === 'host') jamV = Date.now();   // sempre crescente, anche dopo un ricaricamento
+    S = Object.assign({ code, role, t: Date.now(), since: Date.now() }, prev || {}, { since: Date.now() }); knocked = null; if (!prev) banned = new Set(); save();
+    if (role === 'host') { jamV = Date.now(); goneAt = S.ptok ? Date.now() : 0; }   // jamV sempre crescente, anche dopo un ricaricamento
     if (role === 'host') { try { jam = JSON.parse(sessionStorage.getItem(K.jam) || '[]'); } catch (e) { jam = []; } }
     status = role === 'host' ? '' : 'Cerco la jam…';
     clearTimeout(findT);
-    // nessuna jam con questa password: si torna ai campi, con il messaggio
-    if (role === 'guest' && !(prev && prev.tok)) findT = setTimeout(() => { if (S && S.role === 'guest' && !partner && !knocked) { const c = S.code; close(false); lastTry = c; status = `Nessuna jam aperta con la password «${c}». Controlla e riprova.`; paint(); } }, 5000);
+    // nessuna jam con questo codice: si torna al campo, con il messaggio
+    if (role === 'guest' && !(prev && prev.tok)) findT = setTimeout(() => { if (S && S.role === 'guest' && !partner && !knocked) { const c = S.code; close(false); lastTry = c; status = `Nessuna jam aperta con il codice «${c}». Controllalo con il socio, oppure premi Crea la jam per aprirla tu.`; paint(); } }, 5000);
     C = MMLink.join({
       topic: 'mmb-' + code.toLowerCase(), role: role === 'host' ? 'host' : 'guest', id: tabId(), meta: { dev: 'pc', name: me().name, t: S.t },
       onPeers: (l) => {
         if (!S || !C) return;
-        const hosts = l.filter((p) => p.role === 'host'), host = hosts[0];
+        // due jam con lo stesso codice per un attimo: si resta con il proprio socio, altrimenti vale la prima aperta
+        const hosts = l.filter((p) => p.role === 'host').sort((a, b) => (a.t || 0) - (b.t || 0) || (a.id < b.id ? -1 : 1)), host = (partner && hosts.find((h) => h.id === partner.id)) || hosts[0];
         if (S.role === 'host') {
-          // stessa password di un'altra jam già aperta: cede chi è arrivato dopo
+          // stesso codice di un'altra jam già aperta: cede chi è arrivato dopo
           const older = hosts.find((h) => (h.t || 0) < S.t || ((h.t || 0) === S.t && h.id < C.id));
-          if (older && !partner) { const c = S.code; close(false); status = `La password «${c}» è già usata da un'altra jam aperta: scegline un'altra.`; paint(); return; }
+          if (older && !partner) { const c = S.code; close(false); lastTry = c; status = `Il codice «${c}» è già usato da un'altra jam aperta: scegline un altro.`; paint(); return; }
         }
         if (S.role === 'guest') {
           if (!host) { if (partner) { toast(partner.name + ' si è disconnesso: aspetto che rientri'); partner = null; } knocked = null; status = 'Cerco la jam…'; }
-          else if ((!partner || partner.id !== host.id) && knocked !== host.id) { partner = null; knocked = host.id; status = S.tok ? 'Rientro nella jam…' : 'Aspetto che ti faccia entrare…'; C.send('knock', Object.assign(me(), { tok: S.tok || '' }), host.id); }
-        } else if (partner && !l.some((p) => p.id === partner.id)) { toast(partner.name + ' si è disconnesso: aspetto che rientri'); lastPartner = partner; partner = null; remote = { A: null, B: null, at: 0 }; }
+          else if ((!partner || partner.id !== host.id) && knocked !== host.id) { partner = null; knocked = host.id; status = S.tok ? 'Rientro nella jam…' : 'Entro nella jam…'; C.send('knock', Object.assign(me(), { tok: S.tok || '' }), host.id); }
+        } else if (partner && !l.some((p) => p.id === partner.id)) { toast(partner.name + ' si è disconnesso: aspetto che rientri'); lastPartner = partner; partner = null; goneAt = Date.now(); remote = { A: null, B: null, at: 0 }; }
         // il socio è tornato (rete caduta e ripresa): lo rifà entrare senza chiedere
-        else if (S.role === 'host' && !partner && lastPartner && S.ptok && l.some((p) => p.id === lastPartner.id)) { partner = lastPartner; lastPartner = null; C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), partner.id); sentWave = {}; burst(partner.id); toast(partner.name + ' è rientrato nella jam'); }
+        else if (S.role === 'host' && !partner && lastPartner && S.ptok && l.some((p) => p.id === lastPartner.id)) { partner = lastPartner; lastPartner = null; full(); C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), partner.id); sentWave = {}; burst(partner.id); toast(partner.name + ' è rientrato nella jam'); }
         pend = pend.filter((p) => l.some((x) => x.id === p.id));
         paint();
       },
@@ -70,7 +72,7 @@ const B2B = (() => {
   }
   function close(silent) {
     if (C) { if (partner) C.send('bye', {}, partner.id); C.close(); }
-    C = null; partner = null; lastPartner = null; pend = []; remote = { A: null, B: null, at: 0 }; waves = {}; sentWave = {};
+    C = null; partner = null; lastPartner = null; pend = []; clearTimeout(pendT); goneAt = 0; remote = { A: null, B: null, at: 0 }; waves = {}; sentWave = {};
     clearInterval(timer); clearInterval(pingT); timer = pingT = null;
     if (!silent) { S = null; sessionStorage.removeItem(K.sess); sessionStorage.removeItem(K.jam); jam = []; }
     for (const d of [decks.A, decks.B]) if (d._b2b) { d._b2b = null; d.syncOn = false; updateDeckUI(d); }
@@ -83,16 +85,15 @@ const B2B = (() => {
       if (ev === 'knock') {
         const r = { id: from, name: String(p.name || 'DJ').slice(0, 40), photo: okPhoto(p.photo) }, back = !!(p.tok && S.ptok && p.tok === S.ptok);
         // lo stesso DJ che rientra (pagina ricaricata, rete tornata): dentro da solo, senza richiederlo
-        if (back) { partner = r; lastPartner = null; pend = pend.filter((x) => x.id !== from); C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), from); sentWave = {}; burst(from); toast(r.name + ' è rientrato nella jam'); paint(); return; }
+        if (back) { partner = r; lastPartner = null; pend = pend.filter((x) => x.id !== from); full(); C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), from); sentWave = {}; burst(from); toast(r.name + ' è rientrato nella jam'); paint(); return; }
         if (partner) { C.send('nope', { why: 'full' }, from); return; }
-        if ((declined.get(from) || 0) > Date.now()) return;
+        if (banned.has(from)) { C.send('nope', { why: 'out' }, from); return; }
         if (pend.length >= 3 && !pend.some((x) => x.id === from)) { C.send('nope', { why: 'busy' }, from); return; }
-        const was = pend.some((x) => x.id === from);
-        pend = pend.filter((x) => x.id !== from).concat(r); paint(); if (!was) ask(r);
+        pend = pend.filter((x) => x.id !== from).concat(r); admit();
       }
       return;
     }
-    if (S.role === 'guest' && ev === 'nope') { const m = p.why === 'full' ? 'La jam è già piena.' : p.why === 'busy' ? 'Troppe richieste in attesa: riprova tra poco.' : 'Non ti ha fatto entrare.'; lastTry = S.code; close(false); status = m; toast(m); paint(); return; }
+    if (S.role === 'guest' && ev === 'nope') { const m = p.why === 'full' ? 'La jam è già piena.' : p.why === 'busy' ? 'Troppe richieste in attesa: riprova tra poco.' : 'Chi ha creato la jam ti ha fatto uscire.'; lastTry = S.code; close(false); status = m; toast(m); paint(); return; }
     if (S.role === 'guest' && ev === 'welcome') {
       partner = { id: from, name: String(p.name || 'DJ').slice(0, 40), photo: okPhoto(p.photo) };
       const back = !!S.tok; S.tok = String(p.tok || ''); save();
@@ -112,24 +113,25 @@ const B2B = (() => {
     }
   }
   const okPhoto = (s) => (typeof s === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(s) && s.length < 90000) ? s : '';
-  function accept(id) {
-    const r = pend.find((x) => x.id === id); if (!r || partner) return;
-    partner = r; pend = pend.filter((x) => x.id !== id); S.ptok = MMLink.rid(16); save();
-    C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), id);
-    for (const x of pend) C.send('nope', { why: 'full' }, x.id); pend = [];
-    sentWave = {}; burst(id); hideAsk(); toast(partner.name + ' è nella jam'); paint();
+  // il codice giusto basta: si entra subito, senza conferme. Solo se il socio è appena caduto il suo posto resta tenuto per HOLD
+  function admit() {
+    clearTimeout(pendT);
+    if (!C || !S || S.role !== 'host' || partner || !pend.length) return;
+    const wait = S.ptok ? goneAt + HOLD - Date.now() : 0;
+    if (wait > 0) { pendT = setTimeout(admit, wait + 20); return; }
+    partner = pend.shift(); lastPartner = null; S.ptok = MMLink.rid(16); save(); full();
+    C.send('welcome', Object.assign(me(), { jam, v: jamV, tok: S.ptok }), partner.id);
+    sentWave = {}; burst(partner.id); toast(partner.name + ' è entrato nella jam'); paint();
   }
-  function decline(id) { declined.set(id, Date.now() + 60000); C.send('nope', {}, id); pend = pend.filter((x) => x.id !== id); hideAsk(); paint(); }
-  // richiesta di ingresso: piccolo riquadro in alto, discreto ma da non perdere
-  let askEl = null;
-  function ask(r) {
-    hideAsk();
-    askEl = document.createElement('div'); askEl.className = 'bb-ask';
-    askEl.innerHTML = `${Profile.avatar(r)}<div class="bb-askt"><b>${escapeHtml(r.name)}</b><span>vuole entrare nella jam B2B</span></div><button data-a="no">Rifiuta</button><button class="primary" data-a="ok">Fai entrare</button>`;
-    askEl.onclick = (e) => { const b = e.target.closest('[data-a]'); if (b) b.dataset.a === 'ok' ? accept(r.id) : decline(r.id); };
-    document.body.appendChild(askEl); requestAnimationFrame(() => askEl && askEl.classList.add('in'));
+  // posto preso: chi era in attesa lo sa subito
+  function full() { clearTimeout(pendT); for (const x of pend) C.send('nope', { why: 'full' }, x.id); pend = []; }
+  // entrato qualcuno che non c'entra (codice indovinato): chi ha creato la jam lo fa uscire e non rientra
+  function kick() {
+    if (!partner || S.role !== 'host') return;
+    const p = partner; banned.add(p.id); C.send('nope', { why: 'out' }, p.id);
+    partner = null; lastPartner = null; S.ptok = null; save(); remote = { A: null, B: null, at: 0 }; waves = {};
+    toast(p.name + ' è fuori dalla jam'); paint();
   }
-  function hideAsk() { if (askEl) { const a = askEl; askEl = null; a.classList.remove('in'); setTimeout(() => a.remove(), 300); } }
 
   // ---------- stato dei miei deck verso il socio ----------
   function deckInfo(d) {
@@ -324,20 +326,19 @@ const B2B = (() => {
     const avs = (list) => `<span class="bb-avs">${list.map((p) => Profile.avatar(p, 'sm')).join('')}</span>`;
     if (!C) return `<div class="cn-sec bb-sec"><div class="cn-h">${LINK_ICONS.b2b}<b>B2B</b></div>
       <div class="hint">Suonate in due, ognuno dal suo PC: vedi i deck del socio come C e D, il SYNC va a tempo col suo brano e la coda è condivisa come una jam.</div>
-      <div class="bb-row"><input id="bbPass" class="bb-code-in" placeholder="Scegli una password, es. 1234" maxlength="12" autocomplete="off" spellcheck="false"><button class="primary" data-cn="bHost">Apri la jam</button></div>
-      <div class="bb-row"><input id="bbCode" class="bb-code-in" placeholder="Password del socio" maxlength="12" autocomplete="off" spellcheck="false" value="${escapeHtml(lastTry)}"><button data-cn="bJoin">Entra</button></div>
-      <div class="hint">La password vale solo finché la jam è aperta. Chi la apre fa comunque entrare il socio con un tocco.</div>
+      <input id="bbCode" class="bb-code-in" placeholder="Codice della jam, es. 1234" aria-label="Codice della jam" maxlength="12" autocomplete="off" spellcheck="false" value="${escapeHtml(lastTry)}">
+      <div class="bb-row"><button class="primary" data-cn="bHost">Crea la jam</button><button data-cn="bJoin">Entra</button></div>
+      <div class="hint">Chi crea la jam inventa un codice, il socio scrive lo stesso codice e preme Entra.</div>
       ${status ? `<div class="hint warn">${escapeHtml(status)}</div>` : ''}</div>`;
     const lk = { direct: ['ok', 'Diretto'], relay: ['ok2', 'Via internet'], connecting: ['wait', 'Mi collego…'], offline: ['bad', 'Senza rete'] }[link] || ['wait', ''];
     let h = `<div class="cn-sec bb-sec"><div class="cn-h">${LINK_ICONS.b2b}<b>B2B</b>${partner ? avs([me(), partner]) : ''}<span class="cn-live">${partner ? 'in jam' : 'aperta'}</span></div>`;
-    if (S.role === 'host') h += `<div class="bb-code"><span>Password della jam</span><b data-cn="bCopy" title="Copia">${escapeHtml(fmtCode(S.code))}</b></div>`;
+    if (S.role === 'host') h += `<div class="bb-code"><span>Codice della jam</span><b data-cn="bCopy" title="Copia">${escapeHtml(fmtCode(S.code))}</b></div>`;
     if (!partner) {
-      h += S.role === 'host' ? `<div class="hint">Detta la password al socio: la scrive in <i>Collega → B2B</i> sul suo PC e preme Entra. Poi lo fai entrare tu.</div>` : `<div class="cn-peer muted"><span class="cn-dot wait"></span><span class="grow">${escapeHtml(status || 'In attesa…')}</span></div>`;
-      for (const r of pend) h += `<div class="bb-pend">${Profile.avatar(r, 'sm')}<span class="grow">${escapeHtml(r.name)}</span><button data-cn="bNo" data-id="${r.id}">Rifiuta</button><button class="primary" data-cn="bOk" data-id="${r.id}">Fai entrare</button></div>`;
+      h += S.role === 'host' ? `<div class="hint">Di' il codice al socio: lo scrive in <i>Collega → B2B</i> sul suo PC, preme Entra ed è dentro.</div>` : `<div class="cn-peer muted"><span class="cn-dot wait"></span><span class="grow">${escapeHtml(status || 'In attesa…')}</span></div>`;
     } else {
       h += `<div class="cn-peer"><span class="cn-dot ${lk[0]}"></span><span class="grow">Con <b>${escapeHtml(partner.name)}</b> · ${lk[1]}</span>${S.role === 'guest' ? '<span class="hint">tiene il tempo lui</span>' : '<span class="hint">tieni tu il tempo</span>'}</div>`;
     }
-    h += `<div class="rq-btns"><button data-cn="bLeave">${S.role === 'host' ? 'Chiudi la stanza' : 'Esci'}</button></div></div>`;
+    h += `<div class="rq-btns"><button data-cn="bLeave">${S.role === 'host' ? 'Chiudi la jam' : 'Esci'}</button>${partner && S.role === 'host' ? '<button data-cn="bKick">Fai uscire il socio</button>' : ''}</div></div>`;
     if (partner) h += jamHtml();
     return h;
   }
@@ -383,9 +384,9 @@ const B2B = (() => {
   }
 
   async function click(a, b) {
-    if (a === 'bHost') { const c = cleanCode($('#bbPass') && $('#bbPass').value); if (c.length < 4) { toast('Scegli una password di almeno 4 lettere o numeri'); return; } status = ''; open('host', c); return; }
+    if (a === 'bHost') { const c = cleanCode($('#bbCode') && $('#bbCode').value); if (c.length < 4) { toast('Scegli un codice di almeno 4 lettere o numeri'); return; } status = ''; open('host', c); return; }
     if (a === 'bJoin') {
-      const c = cleanCode($('#bbCode') && $('#bbCode').value); if (c.length < 4) { toast('Scrivi la password della jam (almeno 4 caratteri)'); return; }
+      const c = cleanCode($('#bbCode') && $('#bbCode').value); if (c.length < 4) { toast('Scrivi il codice della jam (almeno 4 caratteri)'); return; }
       // al massimo 6 tentativi al minuto
       let tr = []; try { tr = JSON.parse(sessionStorage.getItem(K.tries) || '[]').filter((t) => Date.now() - t < 60000); } catch (e) { }
       if (tr.length >= 6) { toast('Troppi tentativi: riprova tra un minuto'); return; }
@@ -393,9 +394,8 @@ const B2B = (() => {
       open('guest', c); return;
     }
     if (a === 'bLeave') { close(false); return; }
-    if (a === 'bCopy') { try { await navigator.clipboard.writeText(fmtCode(S.code)); toast('Password copiata'); } catch (e) { } return; }
-    if (a === 'bOk') return accept(b.dataset.id);
-    if (a === 'bNo') return decline(b.dataset.id);
+    if (a === 'bCopy') { try { await navigator.clipboard.writeText(fmtCode(S.code)); toast('Codice copiato'); } catch (e) { } return; }
+    if (a === 'bKick') return kick();
     if (a === 'bAddSel') { if (!lib.sel) { toast('Seleziona un brano in libreria'); return; } addTrack(lib.sel); return; }
     const it = b.closest('.bb-ji');
     if (a === 'bRm' && it) return jamDo({ op: 'rm', j: it.dataset.j });
@@ -407,7 +407,7 @@ const B2B = (() => {
     bindDrag();
     try { const s = JSON.parse(sessionStorage.getItem(K.sess) || 'null'); if (s && s.code) open(s.role, s.code, s); } catch (e) { }
   }
-  return { init, click, html, profileChanged, get active() { return !!C; }, get linked() { return linked(); }, get state() { return { S, partner, link, jam, remote, pend }; }, rNow, phaseErr, rAir, accept, addTrack, jamDo, suggest, cleanCode };
+  return { init, click, html, profileChanged, get active() { return !!C; }, get linked() { return linked(); }, get state() { return { S, partner, link, jam, remote, pend }; }, rNow, phaseErr, rAir, addTrack, jamDo, suggest, cleanCode };
 })();
 window.B2B = B2B;
 queueMicrotask(() => { B2B.init(); if (window.__dj) window.__dj.B2B = B2B; });

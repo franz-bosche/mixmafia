@@ -1,4 +1,4 @@
-// B2B: due PC (Vega ospita, Marco entra col codice) sul server finto. Controlla ingresso con conferma, collegamento
+// B2B: due PC (Vega ospita, Marco entra col codice) sul server finto. Controlla ingresso col solo codice, collegamento
 // diretto, deck C/D, SYNC a tempo col socio (errore di fase misurato sui due PC), coda jam condivisa (aggiungi,
 // trascina, consiglio, togli, carica dalla jam), suonati in automatico, stanza piena, uscita.
 // uso: node test/b2b_e2e.js [cartellaBrani]   (NOP2P=1 RT_DELAY=80: tutto dal server con ritardo)
@@ -26,15 +26,14 @@ const DIR = process.argv[2] || '/tmp/sim', PORT = 8900 + Math.floor(Math.random(
   const [H, G] = await Promise.all([pcPage('Vega', 'host'), pcPage('Marco', 'guest')]);
   const wf = (p, fn, ms = 6000, ...a) => p.waitForFunction(fn, { timeout: ms, polling: 100 }, ...a).then(() => true).catch(() => false);
   // stanza
-  await H.type('#bbPass', 'v1ga'); await H.click('[data-cn="bHost"]');
+  ok(await H.$$eval('#tab-connect .bb-sec input', (x) => x.length) === 1, 'un solo campo: il codice');
+  await H.type('#bbCode', 'v1ga'); await H.click('[data-cn="bHost"]');
   const code = await H.evaluate(() => __dj.B2B.state.S.code);
-  ok(code === 'V1GA', 'password scelta: ' + code);
+  ok(code === 'V1GA', 'codice scelto: ' + code);
   await G.type('#bbCode', 'v1ga');
-  await G.click('[data-cn="bJoin"]');
-  ok(await wf(H, () => document.querySelector('.bb-ask.in')), 'chi ospita vede "Marco vuole entrare"');
-  await H.screenshot({ path: '/tmp/b2b_ask.png', clip: { x: 420, y: 0, width: 600, height: 120 } });
-  await H.click('.bb-ask [data-a="ok"]');
-  ok(await wf(G, () => __dj.B2B.linked), 'Marco è nella jam');
+  await G.screenshot({ path: '/tmp/b2b_codice.png' });
+  await G.keyboard.press('Enter');
+  ok(await wf(G, () => __dj.B2B.linked), 'Marco è nella jam col solo codice, senza conferme');
   ok(await wf(H, () => __dj.B2B.linked), 'Vega vede Marco');
   const lk = await wf(G, () => __dj.B2B.state.link === 'direct', 8000);
   if (!process.env.NOP2P) ok(lk, 'collegamento diretto WebRTC'); else ok(await G.evaluate(() => __dj.B2B.state.link) === 'relay', 'tutto dal server');

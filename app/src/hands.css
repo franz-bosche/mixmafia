@@ -10,7 +10,7 @@
 .disc-spin::after{content:"";position:absolute;left:50%;top:1px;width:3px;height:15px;margin-left:-1.5px;border-radius:2px;background:#fff;box-shadow:0 0 3px rgba(0,0,0,.7)}
 .disc.empty .disc-spin{opacity:.5}
 .deck .disc .badge{position:absolute;left:50%;top:50%;width:32px;height:32px;margin:-16px 0 0 -16px;border-radius:50%;font-size:14px;pointer-events:none;color:var(--dc);background:#0d0f13;border:2px solid var(--dc)}
-.deck.focus .disc .badge{background:var(--dc);color:#0b0c10;box-shadow:0 0 0 3px rgba(8,9,12,.7)}
+.deck.live .disc .badge,body:not(.has-live) .deck.focus .disc .badge{background:var(--dc);color:#0b0c10;box-shadow:0 0 0 3px rgba(8,9,12,.7)}
 .brk{height:44px;min-width:38px;padding:0 6px;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--faint);position:relative;overflow:hidden}
 .brk svg{width:20px;height:15px}.brk b{font-size:10px;font-weight:650;font-variant-numeric:tabular-nums}
 .brk::after{content:"";position:absolute;left:0;bottom:0;height:2.5px;width:var(--f,0%);background:var(--ok);transition:width .25s var(--ease)}

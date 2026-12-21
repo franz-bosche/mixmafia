@@ -46,7 +46,7 @@ function rig(name, saved) {
     await sleep(12); for (const x of seen) { if (x > prev + 1e-9) mono = false; prev = x; } ok('pitch a 14 bit: corsa senza scatti indietro', mono && seen.length > 400, seen.length + ' valori'); }
   // --- controllo imparato: usa da solo i 14 bit ---
   let u = rig('Console Strana'); await u.Midi.init(true); u.Midi.startLearn('rate', 'A', 'x'); u.send(0xB0, 9, 64);
-  const vals = new Set(); for (let v = 8000; v < 8400; v += 10) { u.send(0xB0, 9, v >> 7); u.send(0xB0, 41, v & 127); vals.add(u.decks.A.rateNow); } await sleep(12);
+  const vals = new Set(); for (let v = 9000; v < 9400; v += 10) { u.send(0xB0, 9, v >> 7); u.send(0xB0, 41, v & 127); vals.add(u.decks.A.rateNow); } await sleep(12);
   ok('pitch imparato: risoluzione fine', vals.size > 25, vals.size + ' valori distinti');
   let pb = rig('Console Strana'); await pb.Midi.init(true); pb.Midi.startLearn('rate', 'B', 'x'); pb.send(0xE1, 17, 64); pb.send(0xE1, 99, 0); await sleep(12);
   ok('pitch bend imparato', pb.decks.B.rateNow > 1.07, pb.decks.B.rateNow);
@@ -68,7 +68,7 @@ function rig(name, saved) {
   // --- luci ---
   { const j = rig('DDJ-FLX4'); await j.Midi.init(true); await sleep(150); j.sent.length = 0; j.decks.A.playing = true; await sleep(250); ok('luce PLAY accesa sulla console', j.sent.some((b) => b[0] === 0x90 && b[1] === 11 && b[2] === 127), JSON.stringify(j.sent));
     const n = j.sent.length; await sleep(300); ok('luci: niente messaggi se non cambia nulla', j.sent.length === n);
-    const p = j.log.length; j.decks.A.playing = false; await sleep(150); j.sent.forEach((b) => j.send(...b)); ok('eco delle luci (porte virtuali) ignorata', !j.log.slice(p).includes('toggleA')); }
+    const n2 = j.log.length; j.acc.outputs.get('2').send = (x) => j.send(...x); j.decks.A.playing = false; await sleep(150); j.decks.A.playing = true; await sleep(150); ok('eco delle luci (porte virtuali) ignorata', !j.log.slice(n2).includes('toggleA')); }
   // --- scollegata ---
   { const j = rig('DDJ-FLX4'); await j.Midi.init(true); j.inp.state = 'disconnected'; j.acc.onstatechange(); ok('console staccata: avviso', j.log.some((x) => /scollegata/.test(x))); }
   console.log(bad ? bad + ' prove fallite' : 'tutte a posto'); process.exit(bad ? 1 : 0);

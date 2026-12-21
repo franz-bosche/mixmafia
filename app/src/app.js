@@ -1108,7 +1108,7 @@ const RANDOM_POOLS = {
 };
 // set "veloce" (trap, reggaeton, hip hop): come nei set latini/open format, tagli corti e drop secchi, blend brevi
 const FAST_POOLS = {
-  near: ['slam', 'slam', 'silence', 'echo', 'bassswap', 'eqblend', 'looproll', 'backspin', 'roll', 'vocalswap'],
+  near: ['slam', 'slam', 'silence', 'echo', 'filter', 'bassswap', 'eqblend', 'looproll', 'backspin', 'roll', 'vocalswap'],
   mid: ['slam', 'silence', 'echo', 'looproll', 'backspin', 'brake', 'scratch', 'roll'],
   far: ['silence', 'slam', 'echo', 'brake', 'backspin', 'scratch', 'tapestop']
 };
@@ -1332,9 +1332,10 @@ const Automix = {
     let L = fxInfo().kind === 'blend' ? (autoL || (pace === 'fast' ? Math.min(Lsel, 16) : Lsel)) : 0;
     let minStart = curBeat + leadBeats() + 4;
     if (mode !== 'now') {
-      // il brano deve farsi sentire: dopo il drop (almeno 8 battute oltre l'intro), almeno 64 beat da quando è entrato e almeno 1'20"
+      // il brano deve farsi sentire: dopo il drop (almeno 8 battute oltre l'intro), almeno 64 beat e almeno 1'20" DA QUANDO È ENTRATO
+      // (prima si contava dall'inizio del file: un brano entrato sul drop restava in onda anche solo 1'). Set veloci veri: 1'20"-2'30" a brano.
       const from = O._amFrom != null ? O._amFrom : 0;
-      const floor = pace === 'club' ? Math.max(a.introEnd + 64, from + 128, Math.ceil(150 / a.beatLen)) : Math.max(a.introEnd + 32, from + 64, Math.ceil(80 / a.beatLen));
+      const floor = pace === 'club' ? Math.max(a.introEnd + 64, from + 128, from + Math.ceil(150 / a.beatLen)) : Math.max(a.introEnd + 32, from + 64, from + Math.ceil(80 / a.beatLen));
       const cap = Math.max(curBeat + leadBeats() + 4, Math.min(a.nBeats * 0.8, a.lastSoundBeat - 32));
       minStart = Math.max(minStart, Math.min(floor, cap));
     }
@@ -1472,6 +1473,14 @@ const Automix = {
       // il vecchio raggiunge il BPM del nuovo con una rampa di 16 beat, poi blend al BPM originale del nuovo
       tStart = this.rampOut(O, tPrep, p.R, p.rO);
       const L = p.L, tB = (k) => tStart + k * u, half = tB(L / 2); tEnd = tB(L);
+      // scambio dei bassi quando il nuovo HA i bassi: se a metà blend è ancora nell'intro (trap, reggaeton, intro senza cassa)
+      // il vecchio li tiene fino al drop del nuovo, altrimenti per mezzo blend non suonerebbero i bassi di nessuno dei due
+      const lbI = I.a.lowBeats; let swapK = L / 2;
+      if (lbI && p.inBeat != null) {
+        let kb = null; for (let k = Math.max(0, Math.round(p.inBeat)); k < Math.min(lbI.length, p.inBeat + L + 1); k++) if (lbI[k] >= 120) { kb = k; break; }
+        const rel = kb == null ? L : kb - p.inBeat; if (rel > L / 2 + 1) swapK = Math.min(L, Math.ceil(rel / 4) * 4);
+      }
+      const swapAt = tB(swapK); p.swapK = swapK;
       playI(tStart, p.inBeat);
       const bassSwap = (at) => { co.autoLow.gain.setValueAtTime(0, at - 0.03); co.autoLow.gain.linearRampToValueAtTime(-40, at + 0.008); bassIn(at); };
       // niente due voci insieme: con gli stems la voce del nuovo resta bassa fino allo scambio, poi è il vecchio a perderla;
@@ -1493,9 +1502,9 @@ const Automix = {
         ci.autoMid.gain.setValueAtTime(-30, now); ci.autoHi.gain.setValueAtTime(0, now);
         ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, tB(L / 4) - tStart);
         eqSwap(ci.autoMid.gain, co.autoMid.gain, tB(L * 0.375), u * 2);
-        bassSwap(half);
+        bassSwap(swapAt);
         co.autoHi.gain.setValueAtTime(0, tB(L * 0.65)); co.autoHi.gain.linearRampToValueAtTime(-24, tB(L * 0.9));
-        co.autoGain.gain.setValueAtTime(1, tB(L * 0.75)); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(L * 0.75), tEnd - tB(L * 0.75));
+        co.autoGain.gain.setValueAtTime(1, tB(Math.max(L * 0.75, swapK - 1))); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(Math.max(L * 0.75, swapK - 1)), tEnd - tB(Math.max(L * 0.75, swapK - 1)));
       } else if (p.style === 'vocalswap') {
         // scambio voce (stems): durante il blend si sente solo la voce di un brano alla volta
         Stems.attach(co); Stems.attach(ci);
@@ -1503,28 +1512,28 @@ const Automix = {
         ci.setStems(0, 1);
         at(tStart - u, () => co.setStems(1, 1));
         ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, half - tStart - 0.01);
-        bassSwap(half);
+        bassSwap(swapAt);
         at(half - u, () => co.setStems(0, 1));          // il vecchio perde la voce prima dello scambio dei bassi
         at(tB(L * 0.75) - u * 0.5, () => ci.setStems(1, 1)); // la voce del nuovo entra nell'ultimo quarto
-        co.autoGain.gain.setValueAtTime(1, tB(L * 0.7)); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(L * 0.7), tEnd - tB(L * 0.7));
-        co.autoHP.frequency.setValueAtTime(10, tB(L * 0.6)); co.autoHP.frequency.exponentialRampToValueAtTime(250, tEnd);
+        co.autoGain.gain.setValueAtTime(1, tB(Math.max(L * 0.7, swapK - 1))); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(Math.max(L * 0.7, swapK - 1)), tEnd - tB(Math.max(L * 0.7, swapK - 1)));
+        co.autoHP.frequency.setValueAtTime(10, tB(Math.max(L * 0.6, swapK - 1))); co.autoHP.frequency.exponentialRampToValueAtTime(250, tEnd);
         this._stemsRestore = [co, ci];
       } else if (p.style === 'bassswap') {
         ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, half - tStart - 0.01);
-        bassSwap(half); if (L >= 16) vocalGuard(half);
+        bassSwap(swapAt); if (L >= 16) vocalGuard(half);
         // il vecchio resta più a lungo, poi esce con un filtro leggero
-        co.autoGain.gain.setValueAtTime(1, tB(L * 0.7)); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(L * 0.7), tEnd - tB(L * 0.7));
-        co.autoHP.frequency.setValueAtTime(10, tB(L * 0.6)); co.autoHP.frequency.exponentialRampToValueAtTime(300, tEnd);
+        co.autoGain.gain.setValueAtTime(1, tB(Math.max(L * 0.7, swapK - 1))); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(Math.max(L * 0.7, swapK - 1)), tEnd - tB(Math.max(L * 0.7, swapK - 1)));
+        co.autoHP.frequency.setValueAtTime(10, tB(Math.max(L * 0.6, swapK - 1))); co.autoHP.frequency.exponentialRampToValueAtTime(300, tEnd);
       } else if (p.style === 'breakdown') {
         ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, tB(L * 0.6) - tStart);
-        bassSwap(half); if (L >= 16) vocalGuard(half);
-        co.autoGain.gain.setValueAtTime(1, tB(L * 0.5)); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(L * 0.5), tEnd - tB(L * 0.5));
+        bassSwap(swapAt); if (L >= 16) vocalGuard(half);
+        co.autoGain.gain.setValueAtTime(1, tB(Math.max(L * 0.5, swapK - 1))); co.autoGain.gain.setValueCurveAtTime(curve(1, 0, 'cos'), tB(Math.max(L * 0.5, swapK - 1)), tEnd - tB(Math.max(L * 0.5, swapK - 1)));
       } else { // xfilter
         ci.autoLP.frequency.setValueAtTime(250, now); ci.autoLP.frequency.setValueAtTime(250, tStart); ci.autoLP.frequency.exponentialRampToValueAtTime(20000, half);
         ci.autoGain.gain.setValueCurveAtTime(curve(0, 1, 'sin'), tStart, tB(L / 4) - tStart);
-        bassSwap(half);
-        co.autoHP.frequency.setValueAtTime(10, half); co.autoHP.frequency.exponentialRampToValueAtTime(1500, tEnd);
-        co.autoGain.gain.setValueAtTime(1, tB(L * 0.8)); co.autoGain.gain.linearRampToValueAtTime(0, tEnd);
+        bassSwap(swapAt);
+        co.autoHP.frequency.setValueAtTime(10, swapAt); co.autoHP.frequency.exponentialRampToValueAtTime(1500, Math.max(tEnd, swapAt + u));
+        co.autoGain.gain.setValueAtTime(1, tB(Math.max(L * 0.8, swapK - 1))); co.autoGain.gain.linearRampToValueAtTime(0, tEnd);
       }
     } else {
       const res = this.fxSwitchAudio(O, I, p, tPrep, u, { now, cutO, bassIn, playI, curve });

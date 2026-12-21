@@ -37,7 +37,7 @@ const truth = JSON.parse(fs.readFileSync(DIR + '/truth.json')); const TR = Objec
       window['__sp' + id] = sp;
     }
     const am = __dj.Automix, oc = am.commit.bind(am);
-    am.commit = function (O, I, pl, tPrep) { const res = oc(O, I, pl, tPrep); const tr = this.trans; __log.push({ O: O.id, I: I.id, oName: O.track.name, iName: I.track.name, style: pl.style, L: pl.L, R: pl.R, where: pl.where, pace: pl.pace, inBeat: pl.inBeat, drop: pl.drop, m: pl.m, rO: pl.rO, diff: pl.diff, tPrep, tStart: tr && tr.tStart, tEnd: tr && tr.tEnd, tail: tr && tr.tail, iBl: I.a.beatLen, iFirst: I.a.firstBeat, oBl: O.a.beatLen, oFirst: O.a.firstBeat }); return res; };
+    am.commit = function (O, I, pl, tPrep) { const res = oc(O, I, pl, tPrep); const tr = this.trans; __log.push({ O: O.id, I: I.id, oName: O.track.name, iName: I.track.name, style: pl.style, L: pl.L, R: pl.R, where: pl.where, pace: pl.pace, inBeat: pl.inBeat, drop: pl.drop, swapK: pl.swapK, m: pl.m, rO: pl.rO, diff: pl.diff, tPrep, tStart: tr && tr.tStart, tEnd: tr && tr.tEnd, tail: tr && tr.tail, iBl: I.a.beatLen, iFirst: I.a.firstBeat, oBl: O.a.beatLen, oFirst: O.a.firstBeat }); return res; };
     document.querySelector('#amAuto').checked = true; document.querySelector('#amSwitch').value = 'random'; document.querySelector('#amPoint').value = 'smart';
   });
   await p.evaluate(async (ord, sty) => {

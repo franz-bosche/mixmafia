@@ -27,9 +27,11 @@ def voice(f,dur):
     n=int(dur*SR); t=np.arange(n)/SR; vib=1+0.006*np.sin(2*np.pi*5.5*t); ph=2*np.pi*np.cumsum(f*vib)/SR
     x=sum(np.sin(k*ph)*a for k,a in [(1,1),(2,0.6),(3,0.45),(4,0.25),(5,0.15)])
     return x*np.minimum(1,t/0.03)*np.minimum(1,(dur-t)/0.05)*0.12
-def make(name,genre,bpm,key_pc,minor,intro=32,first=0.25,brk=16,drift=0.0,outro=32):
+def make(name,genre,bpm,key_pc,minor,intro=32,first=0.25,brk=16,drift=0.0,outro=32,full=False):
     # brk=0: brano senza break; drift: tempo che oscilla (registrazione live), ampiezza relativa
     secs=[('intro',intro,False),('strofa',64,True)]+([('break',brk,False)] if brk else [])+[('rit',64,True),('outro',outro,False)]
+    # full: brano intero come un singolo vero (~3'): intro, ritornello, strofa, ritornello, break, strofa, ritornello, outro
+    if full: secs=[('intro',intro,False),('rit',32,True),('strofa',64,True),('rit',32,True),('break',16,False),('strofa',64,True),('rit',32,True),('outro',outro,False)]
     nb=sum(s[1] for s in secs)
     BT=[first]
     for b in range(nb+1): BT.append(BT[-1]+60/(bpm*(1+drift*np.sin(2*np.pi*b/96))))
@@ -67,7 +69,7 @@ def make(name,genre,bpm,key_pc,minor,intro=32,first=0.25,brk=16,drift=0.0,outro=
     buf/=max(1e-9,np.abs(buf).max())*1.12
     with wave.open(f'{OUT}/{name}.wav','wb') as w:
         w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR); w.writeframes((buf.T*32767).astype('<i2').tobytes())
-    return dict(name=name,genre=genre,bpm=bpm,key=NOTES[key_pc]+('m' if minor else ''),drop=drop,first=first,beats=nb,brk=intro+64 if brk else None,bass=bsec,drift=drift,bt=[round(x,4) for x in BT] if drift else None)
+    return dict(name=name,genre=genre,bpm=bpm,key=NOTES[key_pc]+('m' if minor else ''),drop=drop,first=first,beats=nb,brk=(intro+128 if full else intro+64) if brk else None,bass=bsec,drift=drift,bt=[round(x,4) for x in BT] if drift else None)
 T=[]
 if SEED==100:
     # salti di genere e BPM, come in un set vero
@@ -78,6 +80,10 @@ elif SEED==200:
     T.append(make('d0_introlunga','house',124,9,True,96,0.2)); T.append(make('d1_nobreak','reggaeton',96,7,True,16,0.1,brk=0))
     T.append(make('d2_nobreak_trap','trap',142,2,True,16,0.3,brk=0)); T.append(make('d3_live','house',122,4,True,32,0.15,drift=0.012))
     T.append(make('d4_live_reg','reggaeton',94,0,False,32,0.25,drift=0.015)); T.append(make('d5_outrocorta','trap',138,5,True,32,0.4,outro=8))
+elif SEED==300:
+    # brani interi (~3') trap e reggaeton: misura quanto resta in onda ciascuno e dove esce
+    for i,(g,b,k,mi,it) in enumerate([('reggaeton',94,7,True,16),('reggaeton',96,9,True,8),('reggaeton',92,2,True,16),('trap',140,4,True,16),('trap',142,9,True,8),('trap',138,0,False,16),('reggaeton',95,5,True,16),('trap',141,7,True,16)]):
+        T.append(make(f'f{i}_{g[:3]}{b}',g,b,k,mi,it,round(0.06*i+0.1,3),outro=16,full=True))
 elif SEED==7:
     T.append(make('trap1','trap',140,9,True,32,0.30)); T.append(make('trap2','trap',142,4,True,16,0.11)); T.append(make('trap3','trap',138,2,True,48,0.52))
     T.append(make('reg1','reggaeton',94,7,True,16,0.20)); T.append(make('reg2','reggaeton',96,9,True,32,0.05)); T.append(make('reg3','reggaeton',98,0,False,16,0.33))

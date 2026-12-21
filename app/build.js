@@ -16,7 +16,7 @@ const I={
  next:'<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 };
 const deck=id=>`<div class="deck" id="deck${id}">
- <div class="dhead"><div class="disc empty" title="Trascina il disco per fare scratch"><div class="disc-spin"><div class="disc-art"></div></div><div class="badge">${id}</div></div><div class="dmain">
+ <div class="dhead"><div class="disc nodisc" title="Trascina il disco per fare scratch"><div class="disc-spin"><div class="disc-art"></div></div><div class="badge">${id}</div></div><div class="dmain">
  <div class="top"><div class="meta"><div class="title">—</div><div class="artist">Trascina un brano qui</div></div>
   <div class="stats"><div class="stat"><div class="v bpm">--.-</div><div class="l">BPM</div></div><div class="stat"><div class="v key">--</div><div class="l">Key</div></div><div class="stat"><div class="v time" title="Tempo che resta">0:00</div><div class="l elapsed" title="Tempo suonato">0:00.0</div></div></div></div>
  <canvas class="overview"></canvas>

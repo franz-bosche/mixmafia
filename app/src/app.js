@@ -680,7 +680,7 @@ async function prepTrack(t) {
   const meta = await DB.get('meta', t.key);
   if (meta) { t.bpmMult = meta.bpmMult || 1; t.hot = meta.hot || null; t.cue = meta.cue != null ? meta.cue : null; t.grid = meta.grid || null; }
   const cached = await DB.get('ana', t.key);
-  if (cached && cached.version === 7 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); }
+  if (cached && cached.version === 7 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); Playlists.analyzed(t); }
   else Analyzer.enqueue(t);
 }
 async function wake(list) { for (const t of list) if (t.lazy) await prepTrack(t); }
@@ -860,16 +860,31 @@ const Playlists = {
   // brani nell'ordine mostrato in tabella (playlist, compatibilità o colonna cliccata): è lo stesso ordine in cui parte l'Automix
   shown(p) {
     let arr = this.tracks(p);
-    if (lib.order === 'compat') arr = this.compat(arr);
+    if (lib.order === 'compat') arr = this.compat(p, arr);
     else if (lib.sort.k !== 'idx') arr = sortTracks(arr, lib.sort.k, lib.sort.dir);
     lib.pos = new Map(arr.map((t, i) => [t.id, i + 1])); return arr;
   },
-  compat(arr) {
+  // l'ordine per compatibilità resta fermo finché la vista è aperta: si calcola quando lo si sceglie, quando cambiano i brani
+  // della playlist e una volta sola quando finiscono le loro analisi. Così la lista non si muove mentre la si legge.
+  compat(p, arr) {
+    const f = this._fix, sig = this.viewOf(p) + '|' + arr.map(t => t.id).join();
+    if (f && f.sig === sig && !(f.dirty && !this.waiting(arr))) return f.arr.slice();
     const cur = Automix.on && Automix.lead && Automix.lead.track, rest = arr.filter(t => t !== cur && t.status !== 'errore');
-    return Automix.orderByCompat(rest, cur && cur.a ? cur : null);
+    this._fix = { sig, dirty: false, arr: Automix.orderByCompat(rest, cur && cur.a ? cur : null) };
+    return this._fix.arr.slice();
   },
-  // in vista "compatibilità" l'ordine si aggiorna man mano che le analisi finiscono
-  reorderSoon() { if (lib.order !== 'compat' || this._ro || !this.atView(lib.view)) return; this._ro = setTimeout(() => { this._ro = 0; if (lib.order === 'compat') { updateLibHeader(); renderLibrary(); } }, 1200); },
+  waiting(arr) { return arr.filter(t => !t.a && t.status !== 'errore').length; },
+  // analisi di un brano finita: cambia solo il contatore; la tabella si riordina una volta, quando non ne manca nessuno
+  analyzed(t) {
+    if (lib.order !== 'compat' || !this._fix) return;
+    const p = this.atView(lib.view), tr = p ? this.tracks(p) : []; if (!tr.includes(t)) return;
+    this._fix.dirty = true;
+    const n = this.waiting(tr), h = $('#plBar .wait'); if (h) { h.textContent = this.waitText(n); h.hidden = !n; }
+    if (n) return;
+    const old = this._fix.arr, now = this.shown(p);
+    if (now.length !== old.length || now.some((x, i) => x !== old[i])) renderLibrary(true);
+  },
+  waitText(n) { return n === 1 ? '1 brano ancora in analisi: l\'ordine si completa quando finisce' : `${n} brani ancora in analisi: l'ordine si completa una volta sola, quando finiscono`; },
 
   // ---------- cartelle vere, ricavate dai brani ----------
   buildDirs() {
@@ -975,7 +990,7 @@ const Playlists = {
     bar.addEventListener('click', (e) => {
       const go = e.target.closest('[data-go]'); if (go) { const n = this.atView(go.dataset.go); if (n) { this.reveal(n); this.setOpen(go.dataset.go, true); setLibView(go.dataset.go); this.renderSide(); } return; }
       const b = e.target.closest('[data-pla]'), a = b && b.dataset.pla, p = this.atView(lib.view); if (!a || !p) return;
-      if (a === 'pl' || a === 'compat') { lib.order = a; lib.sort = { k: 'idx', dir: 1 }; updateLibHeader(); renderLibrary(); if (a === 'compat') this.wakeView(p); }
+      if (a === 'pl' || a === 'compat') { lib.order = a; lib.sort = { k: 'idx', dir: 1 }; this._fix = null; updateLibHeader(); renderLibrary(); if (a === 'compat') this.wakeView(p); }
       else if (a === 'play') this.play({ name: p.name + (lib.order === 'compat' ? ' (per compatibilità)' : ''), fixed: this.shown(p) }, true);
       else if (a === 'queue') { const tr = this.shown(p); wake(tr); Automix.addMany(tr); toast(tr.length + ' brani in coda Automix'); }
       else if (a === 'copy') { const n = this.copyToOwn(p); this.reveal(n); setLibView(this.viewOf(n)); this.renderSide(); toast('Copiata tra le tue playlist: ora puoi modificarla'); }
@@ -1037,7 +1052,7 @@ function updateLibHeader() {
   if (!p) { bar.hidden = true; return; }
   const trail = Playlists.trail(p), kids = Playlists.kids(p), miss = Playlists.missing(p), tr = Playlists.tracks(p), compat = lib.order === 'compat';
   const grp = p.path != null ? (p.dev || 'PC') + ' › Cartelle' : Playlists.group(p) ? (p.dev ? p.dev + ' › ' : '') + Playlists.SRC[p.src] : '';
-  const can = p.path == null && !p.dev, wait = compat ? tr.filter(t => !t.a && t.status !== 'errore').length : 0;
+  const can = p.path == null && !p.dev, wait = compat ? Playlists.waiting(tr) : 0;
   const sorted = !compat && lib.sort.k !== 'idx';
   bar.hidden = false;
   bar.innerHTML = `<div class="crumbs">${grp ? `<span>${escapeHtml(grp)}</span><i>›</i>` : ''}${trail.slice(0, -1).map(n => `<button data-go="${escapeHtml(Playlists.viewOf(n))}">${escapeHtml(n.name)}</button><i>›</i>`).join('')}<b class="plname"${can ? ' title="Doppio clic per rinominare"' : ''}>${escapeHtml(p.name)}</b><span class="hint">${tr.length} brani${miss ? ` · ${miss} non trovati` : ''}</span></div>` +
@@ -1047,7 +1062,7 @@ function updateLibHeader() {
     (p.dev || p.path != null ? `<button data-pla="copy" title="Crea una copia modificabile tra le tue playlist">Copia tra le mie</button>` : '') +
     (can ? `<button data-pla="del" title="${p.folder && Playlists.own(p) ? 'Elimina la cartella: le playlist dentro restano' : 'I brani restano in libreria'}">Elimina</button>` : '') +
     (kids.length ? `<div class="subs">${kids.map(k => `<button data-go="${escapeHtml(Playlists.viewOf(k))}">${k.folder || Playlists.kids(k).length ? Playlists.IC.fd : Playlists.IC.pl}<span>${escapeHtml(k.name)}</span></button>`).join('')}</div>` : '') +
-    (wait ? `<div class="subs hint">${wait} brani ancora in analisi: finiscono in fondo e prendono posto appena pronti</div>` : '');
+    (wait ? `<div class="subs hint wait">${Playlists.waitText(wait)}</div>` : '');
 }
 function setLibView(v) {
   if (v !== lib.view && Playlists.atView(v)) { lib.order = 'pl'; lib.sort = { k: 'idx', dir: 1 }; } // ogni playlist si apre nel suo ordine
@@ -1457,7 +1472,7 @@ const Analyzer = {
       DB.put('ana', t.key, r);
       for (const d of [decks.A, decks.B]) if (d.track === t) { d.a = gridView(t); d.renderOverview(); updateDeckUI(d); }
     } catch (e) { console.error(e); t.status = 'errore'; }
-    this._done = (this._done || 0) + 1; renderRow(t); Playlists.reorderSoon(); updateCounts(); Mashup.refreshIfFollowing();
+    this._done = (this._done || 0) + 1; renderRow(t); Playlists.analyzed(t); updateCounts(); Mashup.refreshIfFollowing();
   }
 };
 function updateAnaStatus() {
@@ -1540,16 +1555,17 @@ function rowHtml(t) {
     `<td class="num">${a ? `<span class="en" style="--e:${a.energy}">${a.energy}<i></i></span>` : '--'}</td><td class="num">${a ? fmtDur(a.duration) : '--'}</td>` +
     `<td class="act"><button data-act="A">A</button> <button data-act="B">B</button> <button data-act="Q" title="Aggiungi alla scaletta Automix">+Q</button> <button data-act="M" title="Mostra con quali brani si abbina meglio (BPM e tonalità)">Abbina</button> ${Playlists.editable(Playlists.atView(lib.view)) ? '<button data-act="up" title="Sposta su">↑</button> <button data-act="down" title="Sposta giù">↓</button> <button data-act="PX" title="Togli dalla playlist">−</button>' : '<button data-act="P" title="Aggiungi alla playlist attiva (o trascina il brano su una playlist)">+P</button> <button data-act="X" title="Togli dalla libreria">✕</button>'}</td>`;
 }
-function renderLibrary() {
-  const body = $('#libBody'); body.innerHTML = ''; LibCovers.reset();
+// quiet: ridisegna senza animazione d'ingresso e senza perdere il punto in cui si era arrivati
+function renderLibrary(quiet) {
+  const body = $('#libBody'), box = $('#lib'), top = box.scrollTop; body.innerHTML = ''; LibCovers.reset();
   const frag = document.createDocumentFragment();
   let k = 0;
   for (const t of libFiltered()) {
-    const tr = document.createElement('tr'); tr.className = k < 24 ? 'trk in' : 'trk'; if (k < 24) tr.style.animationDelay = (k * 14) + 'ms'; k++; tr.dataset.id = t.id; tr.draggable = true; tr.innerHTML = rowHtml(t);
+    const tr = document.createElement('tr'); const anim = !quiet && k < 24; tr.className = anim ? 'trk in' : 'trk'; if (anim) tr.style.animationDelay = (k * 14) + 'ms'; k++; tr.dataset.id = t.id; tr.draggable = true; tr.innerHTML = rowHtml(t);
     if (lib.sel === t) tr.classList.add('sel');
     frag.appendChild(tr); if (t.cover === undefined) LibCovers.watch(tr);
   }
-  body.appendChild(frag); renderLibraryMarks(); updateCounts();
+  body.appendChild(frag); if (quiet) box.scrollTop = top; renderLibraryMarks(); updateCounts();
 }
 function renderRow(t) { const tr = $(`#libBody tr[data-id="${t.id}"]`); if (tr) { tr.innerHTML = rowHtml(t); } if (lib.sel === t) Info.render(t); }
 function renderLibraryMarks() {
@@ -3736,7 +3752,7 @@ function init() {
   };
   document.addEventListener('click', () => requestAnimationFrame(() => SegInd.tick()));
   requestAnimationFrame(loop);
-  window.__dj = { Rec, get outBus() { return outBus; }, Hands, Cover, Hold, Guard, CutWatch, Usb, RekordboxPdb, SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, LiveMash, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Stems, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
+  window.__dj = { Analyzer, Rec, get outBus() { return outBus; }, Hands, Cover, Hold, Guard, CutWatch, Usb, RekordboxPdb, SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, LiveMash, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Stems, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
 }
 let focusDeck = null;
 function setFocusDeck(d) { focusDeck = d; for (const x of [decks.A, decks.B]) x.el.classList.toggle('focus', x === d); }

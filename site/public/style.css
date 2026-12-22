@@ -51,7 +51,7 @@ body.noscroll{overflow:hidden}
 .auth-brand{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px}.auth-brand img{height:28px}.auth-brand span{font-weight:700;font-size:18px;letter-spacing:.2px}
 .auth-tabs{position:relative;display:grid;grid-template-columns:1fr 1fr;background:#0e1118;border:1px solid var(--line);border-radius:999px;padding:4px;margin-bottom:22px}
 .auth-tabs button{position:relative;z-index:1;border:0;background:none;color:var(--muted);font:inherit;font-weight:600;padding:9px 0;cursor:pointer;border-radius:999px;transition:color .2s}
-.auth-tabs button[aria-selected="true"]{color:#0b0d12}
+.auth-tabs button[aria-selected="true"]{color:#fff}
 .auth-pill{position:absolute;top:4px;bottom:4px;left:4px;width:calc(50% - 4px);border-radius:999px;background:var(--grad);transition:transform .25s ease}
 .auth-tabs[data-on="signup"] .auth-pill{transform:translateX(100%)}
 .auth h1{margin:0;font-size:28px;line-height:1.2;letter-spacing:-.4px}.auth-sub{color:var(--muted);margin:6px 0 20px}

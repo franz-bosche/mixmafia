@@ -27,16 +27,18 @@ const Cover = {
     }
     return null;
   },
-  async flac(f) {
+  // blocco dei metadati FLAC: 6 = immagine, gli altri tornano interi (4 = scritte come titolo e genere)
+  async flac(f, want = 6) {
     let p = 4;
     for (let k = 0; k < 64 && p < f.size; k++) {
       const h = await this.bytes(f, p, p + 4), n = (h[1] << 16) | (h[2] << 8) | h[3];
-      if ((h[0] & 127) === 6) { const b = await this.bytes(f, p + 4, p + 4 + n); let o = 4; o += 4 + this.u32(b, o); o += 4 + this.u32(b, o); o += 16; return b.subarray(o + 4, o + 4 + this.u32(b, o)); }
+      if (want !== 6 && (h[0] & 127) === want) return this.bytes(f, p + 4, p + 4 + n);
+      if (want === 6 && (h[0] & 127) === 6) { const b = await this.bytes(f, p + 4, p + 4 + n); let o = 4; o += 4 + this.u32(b, o); o += 4 + this.u32(b, o); o += 16; return b.subarray(o + 4, o + 4 + this.u32(b, o)); }
       if (h[0] & 128) break; p += 4 + n;
     }
     return null;
   },
-  async mp4(f) {
+  async mp4(f, atom = 'covr') {
     const find = async (s, e, path) => {
       while (s + 8 <= e) {
         const h = await this.bytes(f, s, s + 16); let n = this.u32(h, 0), hl = 8; if (n === 1) { n = this.u32(h, 8) * 4294967296 + this.u32(h, 12); hl = 16; } if (!n) n = e - s; if (n < 8) return null;
@@ -45,14 +47,14 @@ const Cover = {
       }
       return null;
     };
-    const r = await find(0, f.size, ['moov', 'udta', 'meta', 'ilst', 'covr', 'data']);
+    const r = await find(0, f.size, ['moov', 'udta', 'meta', 'ilst', atom, 'data']);
     return r ? this.bytes(f, r[0] + 8, r[1]) : null;
   },
-  async chunks(f, le) {
+  async chunks(f, le, use = (p) => this.id3(f, p)) {
     let p = 12;
     for (let k = 0; k < 64 && p + 8 < f.size; k++) {
       const h = await this.bytes(f, p, p + 8), n = le ? (h[4] | (h[5] << 8) | (h[6] << 16) | (h[7] << 24)) >>> 0 : this.u32(h, 4);
-      if (/^id3 $/i.test(this.str(h, 0, 4))) return this.id3(f, p + 8);
+      if (/^id3 $/i.test(this.str(h, 0, 4))) return use(p + 8);
       p += 8 + n + (n & 1);
     }
     return null;
@@ -409,14 +411,14 @@ const Hands = {
   tick() {
     for (const id of ['A', 'B']) {
       const d = decks[id], h = this.S[id]; if (!h) continue;
-      if (h.track !== d.track) { const t = h.track = d.track; h.art.style.backgroundImage = ''; h.disc.classList.toggle('nodisc', !t); h.disc.classList.remove('art'); if (t) Cover.get(t).then(u => { if (u && h.track === t) { h.art.style.backgroundImage = `url("${u}")`; h.disc.classList.add('art'); } }); }
+      if (h.track !== d.track && !Motion.holds(id)) { const t = h.track = d.track; h.art.style.backgroundImage = ''; h.disc.classList.toggle('nodisc', !t); h.disc.classList.remove('art'); if (t) Cover.get(t).then(u => { if (u && h.track === t) { h.art.style.backgroundImage = `url("${u}")`; h.disc.classList.add('art'); } }); }
       const a = Math.round((d.pos / TURN % 1) * 720) / 2; if (h.a !== a) { h.a = a; h.spin.style.transform = `rotate(${a}deg)`; }
       const lp = d.loop && !d._roll ? d.loop.beats : 0; if (h.lp !== lp) { h.lp = lp; h.q.loop.classList.toggle('on', lp > 0); h.q.loop.setAttribute('aria-pressed', lp > 0); const i = HAND_LOOPS.findIndex(x => x[0] === lp); if (i >= 0 && i !== h.loop) { h.loop = i; this.uiDeck(d); } }
       const rl = !!d._roll; if (h.rl !== rl) { h.rl = rl; h.q.roll.classList.toggle('on', rl); }
       const bk = d._back ? Math.round((d._back.x || 0) * 50) * 2 : -1; if (h.bk !== bk) { h.bk = bk; h.q.back.classList.toggle('on', bk >= 0); h.q.back.style.setProperty('--f', Math.max(0, bk) + '%'); }
       // conto alla rovescia del gate e consigli che seguono il brano (solo a effetto spento, una volta al secondo)
       const f = h.fx, w = f.armed && d.playing && d.a ? Math.max(1, Math.ceil(f.cur.from - d.beatOf(d.pos))) : 0; if (h.wt !== w) { h.wt = w; h.q.fx.classList.toggle('arm', w > 0); h.q.wait.textContent = w || ''; }
-      if (h.sa !== d.a || (d.playing && !f.on && this.auto && performance.now() - (h.st || 0) > 1000)) { h.sa = d.a; h.st = performance.now(); if (!f.on) { const a0 = f.amt, b0 = f.beat, s0 = !!f.song; f.fit(true); if (a0 !== f.amt || b0 !== f.beat || s0 !== !!f.song) this.uiDeck(d); } }
+      if (h.sa !== d.a || (d.playing && !f.on && this.auto && performance.now() - (h.st || 0) > 1000)) { h.sa = d.a; h.st = performance.now(); if (!f.on) { const a0 = f.amt, b0 = f.beat, s0 = !!f.song; f.fit(true); if (f.song && f.song.ir) SongFx.ir(d, f.song.ir); if (a0 !== f.amt || b0 !== f.beat || s0 !== !!f.song) this.uiDeck(d); } }
       f.tick();
     }
   },
@@ -454,7 +456,7 @@ const Hands = {
     document.addEventListener('keydown', (e) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.target.matches('input[type=search],input[type=text],input:not([type]),select,textarea')) return;
       const k = e.key.toLowerCase();
-      if (k === 'l') this.loopOff(focusDeck.loop || !focusDeck.other.loop ? focusDeck : focusDeck.other); else if (k === 'r') this.bpmBack(focusDeck);
+      if (k === 'l') this.loopOff(focusDeck.loop || !focusDeck.other.loop ? focusDeck : focusDeck.other); else if (k === 'r') this.bpmBack(focusDeck); else if (k === 'k') Keylock.toggle(focusDeck);
     });
   }
 };

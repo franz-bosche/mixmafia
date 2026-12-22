@@ -73,7 +73,6 @@ async function scanDrives() {
   if (picked && !list.some(d => d.root === picked)) list.unshift({ root: picked, name: driveName(picked) });
   return list;
 }
-const MAX_USB_READ = 64 * 1024 * 1024;
 function assertLocal(e) { if (!isLocal(e.sender)) throw new Error('accesso negato'); }
 function inside(root, rel) {
   if (!drives.some(d => d.root === root)) throw new Error('unità non collegata');
@@ -111,14 +110,11 @@ ipcMain.handle('usb:stat', async (e, root, rel) => { assertLocal(e); const st = 
 ipcMain.handle('usb:read', async (e, root, rel, start, end) => {
   assertLocal(e);
   const p = inside(root, rel);
-  if (start == null) {
-    const st = await fs.promises.stat(p);
-    if (st.size > MAX_USB_READ) throw new Error('file troppo grande per lettura intera');
-    return fs.promises.readFile(p);
-  }
-  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start || (end - start) > MAX_USB_READ) throw new Error('intervallo di lettura non valido');
+  if (start == null) return fs.promises.readFile(p);
+  if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start) throw new Error('intervallo di lettura non valido');
   const fh = await fs.promises.open(p, 'r');
-  try { const n = end - start, buf = Buffer.alloc(n); const { bytesRead } = await fh.read(buf, 0, n, start); return buf.subarray(0, bytesRead); } finally { await fh.close(); }
+  try { const n = Math.max(0, Math.min(end, (await fh.stat()).size) - start), buf = Buffer.alloc(n);   // mai più del file: un WAV lungo passa i 64 MB
+    const { bytesRead } = await fh.read(buf, 0, n, start); return buf.subarray(0, bytesRead); } finally { await fh.close(); }
 });
 // Un controllo alla volta. quiet = senza avvisare l'app, che in quei casi legge già il risultato da sola (avvio e scelta a mano).
 let polling = null, firstScan = null;

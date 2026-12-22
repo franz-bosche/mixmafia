@@ -255,7 +255,7 @@ await test('B2B.suggest() su 150 brani termina velocemente (O(n^2))', async () =
 });
 
 // =========================================================================
-// 2. Backup (app/src/backup.js): okSettings, limite 50MB, __adopt
+// 2. Backup (app/src/backup.js): okSettings, limite per riga, __adopt
 // =========================================================================
 function makeBackupRig() {
   const dbStore = new Map();
@@ -331,12 +331,17 @@ await test('Backup.okLs valida mmSettings e rifiuta valori malevoli/lunghi', () 
   assert.equal(Backup.okLs('mmSettings', 'not-json'), null);
 });
 
-await test('Backup.lines rifiuta payload decompressi > 50 MB', async () => {
+await test('Backup.lines rifiuta una riga sola oltre il limite', async () => {
   const { Backup } = makeBackupRig();
-  const oneMb = 'a'.repeat(1024 * 1024 - 1) + '\n';
-  const chunks = Array.from({ length: 52 }, () => oneMb);
-  const blob = await gzipBlob(chunks);
-  await assert.rejects(() => Backup.lines(blob, () => {}), /backup troppo grande/);
+  const mb = 'a'.repeat(1024 * 1024 - 1);
+  assert.equal(Backup.MAX_LINE, 64 * 1024 * 1024); Backup.MAX_LINE = 3 * 1024 * 1024;   // più basso, così la prova è veloce
+  await assert.rejects(async () => Backup.lines(await gzipBlob(Array.from({ length: 5 }, () => mb)), () => {}), /backup troppo grande/);
+});
+
+await test('Backup.lines legge un backup di oltre 50 MB (libreria grande)', async () => {
+  const { Backup } = makeBackupRig(), mb = 'a'.repeat(1024 * 1024 - 1) + '\n';
+  let n = 0; await Backup.lines(await gzipBlob(Array.from({ length: 80 }, () => mb)), () => { n++; });
+  assert.equal(n, 80);
 });
 
 // =========================================================================
@@ -514,7 +519,10 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
     await assert.rejects(() => ipcHandlers.get('usb:read')({ sender: localWc }, rootDir, 'ok.txt', 0.5, 5), /intervallo di lettura non valido/);
     await assert.rejects(() => ipcHandlers.get('usb:read')({ sender: localWc }, rootDir, 'ok.txt', -1, 5), /intervallo di lettura non valido/);
     await assert.rejects(() => ipcHandlers.get('usb:read')({ sender: localWc }, rootDir, 'ok.txt', 5, 2), /intervallo di lettura non valido/);
-    await assert.rejects(() => ipcHandlers.get('usb:read')({ sender: localWc }, rootDir, 'ok.txt', 0, 65 * 1024 * 1024), /intervallo di lettura non valido/);
+    const whole = await ipcHandlers.get('usb:read')({ sender: localWc }, rootDir, 'ok.txt', 0, 2 ** 40);
+    assert.equal(whole.length, fs.statSync(path.join(rootDir, 'ok.txt')).size, 'oltre la fine si legge solo il file');
+    fs.writeFileSync(path.join(rootDir, 'lungo.wav'), ''); fs.truncateSync(path.join(rootDir, 'lungo.wav'), 80 * 1024 * 1024);
+    assert.equal((await ipcHandlers.get('usb:read')({ sender: localWc }, rootDir, 'lungo.wav', 0, 80 * 1024 * 1024)).length, 80 * 1024 * 1024, 'un WAV lungo si legge intero');
   } finally {
     for (const h of intervals) clearInterval(h);
     globalThis.setInterval = origSetInterval;

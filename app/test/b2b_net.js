@@ -1,4 +1,4 @@
-// B2B e telecomando quando la rete fa i capricci: password doppia, password sbagliata, server che cade e torna,
+// B2B e telecomando quando la rete fa i capricci: codice doppio, codice sbagliato, estraneo fatto uscire, posto tenuto a chi cade, server che cade e torna,
 // pagina ricaricata (rientro automatico), chi ospita che ricarica, uscita volontaria, telefono bloccato e sbloccato.
 // uso: node test/b2b_net.js [cartellaBrani]   (NOP2P=1 RT_DELAY=60 RT_JITTER=120: solo server, ritardi irregolari)
 const puppeteer = require('puppeteer-core'); const path = require('path'); const fs = require('fs'); const { spawn } = require('child_process');
@@ -21,34 +21,38 @@ async function startSrv() { srv = spawn('node', [path.join(__dirname, 'fake_rt.m
     return p;
   }
   const wf = (p, fn, ms = 6000, ...a) => p.waitForFunction(fn, { timeout: ms, polling: 100 }, ...a).then(() => true).catch(() => false);
-  const host = (p, pw) => p.evaluate((pw) => { document.querySelector('#bbPass').value = pw; __dj.B2B.click('bHost'); }, pw);
+  const host = (p, pw) => p.evaluate((pw) => { document.querySelector('#bbCode').value = pw; __dj.B2B.click('bHost'); }, pw);
   const join = (p, pw) => p.evaluate((pw) => { document.querySelector('#bbCode').value = pw; __dj.B2B.click('bJoin'); }, pw);
   const [H, G] = await Promise.all([pcPage('Vega', 'host'), pcPage('Marco', 'guest')]);
-  // password troppo corta
-  await host(H, '12'); ok(await H.evaluate(() => !__dj.B2B.active), 'password di 2 caratteri rifiutata');
-  await host(H, '1234'); ok(await H.evaluate(() => __dj.B2B.active && __dj.B2B.state.S.code === '1234'), 'jam aperta con password 1234');
+  // codice troppo corto
+  await host(H, '12'); ok(await H.evaluate(() => !__dj.B2B.active), 'codice di 2 caratteri rifiutato');
+  await host(H, '1234'); ok(await H.evaluate(() => __dj.B2B.active && __dj.B2B.state.S.code === '1234'), 'jam aperta con codice 1234');
   // un altro apre con la stessa password: cede lui
   const X = await pcPage('Altro', 'altro', false); await sleep(300);
   await host(X, '1234');
-  ok(await wf(X, () => !__dj.B2B.active && /già usata/.test(document.querySelector('#tab-connect').textContent), 6000), 'stessa password già aperta: il secondo deve sceglierne un\'altra');
+  ok(await wf(X, () => !__dj.B2B.active && /già usato/.test(document.querySelector('#tab-connect').textContent), 6000), 'stesso codice già aperto: il secondo deve sceglierne un altro');
   ok(await H.evaluate(() => __dj.B2B.active && __dj.B2B.state.S.code === '1234'), 'la prima jam resta aperta');
-  // password sbagliata
+  // codice sbagliato
   await join(G, '9999');
-  ok(await wf(G, () => /Nessuna jam aperta/.test(document.querySelector('#tab-connect').textContent), 9000), 'password sbagliata: "Nessuna jam aperta con questa password"');
+  ok(await wf(G, () => /Nessuna jam aperta/.test(document.querySelector('#tab-connect').textContent), 9000), 'codice sbagliato: "Nessuna jam aperta"');
   // troppi tentativi
   await G.evaluate(() => sessionStorage.setItem('mm_b2b_tries', JSON.stringify([1, 2, 3, 4, 5, 6].map(() => Date.now()))));
   await join(G, '1234'); ok(await G.evaluate(() => /Troppi tentativi/.test(document.querySelector('#toast').textContent)), 'più di 6 tentativi al minuto: attesa');
   await G.evaluate(() => sessionStorage.removeItem('mm_b2b_tries'));
-  // rifiuto, poi ingresso
-  await join(G, '1234'); ok(await wf(H, () => document.querySelector('.bb-ask.in')), 'richiesta di ingresso');
-  await H.evaluate(() => document.querySelector('.bb-ask [data-a="no"]').click());
-  ok(await wf(G, () => /Non ti ha fatto entrare/.test(document.querySelector('#tab-connect').textContent)), 'rifiutato: torna ai campi con il messaggio');
-  ok(await G.evaluate(() => document.querySelector('#bbCode').value === '1234'), 'password già scritta per riprovare');
+  // ingresso col solo codice; un doppione che apre la stessa jam non porta via il socio
+  await join(G, '1234'); ok(await wf(G, () => __dj.B2B.linked) && await wf(H, () => __dj.B2B.linked), 'codice giusto: dentro subito, senza conferme');
+  await host(X, '1234'); await wf(X, () => !__dj.B2B.active, 6000); await sleep(500);
+  ok(await G.evaluate(() => __dj.B2B.state.partner.name === 'Vega') && await H.evaluate(() => __dj.B2B.linked), 'doppione dello stesso codice: Marco resta con Vega');
+  // chi ospita fa uscire qualcuno: non rientra; un altro col codice sì
+  await H.evaluate(() => __dj.B2B.click('bKick'));
+  ok(await wf(G, () => !__dj.B2B.active && /ti ha fatto uscire/.test(document.querySelector('#tab-connect').textContent)), 'fatto uscire: torna al campo con il messaggio');
+  ok(await H.evaluate(() => __dj.B2B.active && !__dj.B2B.linked), 'la jam di Vega resta aperta');
   await join(G, '1234'); await sleep(1500);
-  ok(await H.evaluate(() => !document.querySelector('.bb-ask.in')), 'chi è stato rifiutato non può insistere subito (1 minuto)');
-  await G.evaluate(() => __dj.B2B.click('bLeave')); await H.evaluate(() => __dj.B2B.click('bLeave')); await host(H, '1234'); await sleep(300);
-  await join(G, '1234'); ok(await wf(H, () => document.querySelector('.bb-ask.in')), 'nuova jam: nuova richiesta');
-  await H.evaluate(() => document.querySelector('.bb-ask [data-a="ok"]').click());
+  ok(await G.evaluate(() => !__dj.B2B.active) && await H.evaluate(() => !__dj.B2B.linked), 'chi è stato fatto uscire non rientra');
+  await join(X, '1234'); ok(await wf(H, () => __dj.B2B.linked && __dj.B2B.state.partner.name === 'Altro'), 'un altro DJ col codice entra subito');
+  await X.evaluate(() => __dj.B2B.click('bLeave')); await wf(H, () => !__dj.B2B.linked);
+  await H.evaluate(() => __dj.B2B.click('bLeave')); await host(H, '1234'); await sleep(300);
+  await join(G, '1234');
   const inn = await wf(G, () => __dj.B2B.linked) && await wf(H, () => __dj.B2B.linked); ok(inn, 'dentro');
   if (!inn) console.log(await G.evaluate(() => JSON.stringify({ st: __dj.B2B.state.S, link: __dj.B2B.state.link, txt: document.querySelector('#tab-connect').textContent.slice(0, 300) })), await H.evaluate(() => JSON.stringify({ pend: __dj.B2B.state.pend, p: __dj.B2B.state.partner && __dj.B2B.state.partner.name })));
   // jam e sync
@@ -73,19 +77,22 @@ async function startSrv() { srv = spawn('node', [path.join(__dirname, 'fake_rt.m
   ok(await H.evaluate(() => __dj.B2B.state.jam.length) === 2 && await G.evaluate(() => __dj.B2B.state.jam.length) === 2, 'coda jam intatta');
   ok(await G.evaluate(() => !!__dj.decks.A._b2b), 'SYNC ancora agganciato');
   await phase('dopo la caduta del server');
-  // Marco ricarica la pagina: rientra da solo
-  await G.reload(); await G.waitForFunction(() => window.__dj && __dj.B2B, { timeout: 20000 });
+  // Marco ricarica la pagina mentre un estraneo prova il codice: il posto resta suo e rientra da solo
+  await G.goto('about:blank'); await wf(H, () => !__dj.B2B.linked, 8000);
+  await join(X, '1234'); await sleep(1500); ok(await H.evaluate(() => !__dj.B2B.linked), 'socio caduto: il posto resta tenuto per lui');
+  await G.goto(`http://127.0.0.1:${PORT}/app`); await G.waitForFunction(() => window.__dj && __dj.B2B, { timeout: 20000 });
   ok(await wf(G, () => __dj.B2B.linked, 10000), 'Marco ricarica: rientra senza chiedere');
-  ok(await H.evaluate(() => !document.querySelector('.bb-ask.in')), 'nessuna richiesta a Vega');
+  ok(await H.evaluate(() => __dj.B2B.state.partner.name === 'Marco') && await wf(X, () => /già piena/.test(document.querySelector('#tab-connect').textContent)), 'Vega ritrova Marco, l\'estraneo trova la jam piena');
   ok(await wf(G, () => __dj.B2B.state.jam.length === 2), 'Marco ritrova la coda');
   // Vega (chi ospita) ricarica
   await H.reload(); await H.waitForFunction(() => window.__dj && __dj.B2B, { timeout: 20000 });
   ok(await wf(H, () => __dj.B2B.active && __dj.B2B.state.jam.length === 2, 8000), 'Vega ricarica: jam riaperta con la sua coda');
   ok(await wf(H, () => __dj.B2B.linked, 12000) && await wf(G, () => __dj.B2B.linked, 12000), 'Marco rientra da solo nella jam di Vega');
-  // Marco esce di sua volontà: per rientrare serve di nuovo il sì
-  await G.evaluate(() => { document.querySelector('.tabs [data-tab="connect"]').click(); __dj.B2B.click('bLeave'); }); await H.evaluate(() => document.querySelector('.tabs [data-tab="connect"]').click()); await wf(H, () => !__dj.B2B.linked);
-  await join(G, '1234'); ok(await wf(H, () => document.querySelector('.bb-ask.in'), 6000), 'uscito apposta: per rientrare serve di nuovo il sì');
-  await H.evaluate(() => document.querySelector('.bb-ask [data-a="ok"]').click()); ok(await wf(G, () => __dj.B2B.linked), 'rientrato');
+  // Marco sparisce senza salutare e un altro col codice prende il posto dopo l'attesa; poi Marco torna quando si libera
+  await G.evaluate(() => { document.querySelector('.tabs [data-tab="connect"]').click(); __dj.B2B.click('bLeave'); }); await wf(H, () => !__dj.B2B.linked);
+  await join(X, '1234'); ok(await wf(H, () => __dj.B2B.linked), 'Marco esce apposta: il posto è subito libero');
+  await X.close(); await wf(H, () => !__dj.B2B.linked, 8000);
+  await join(G, '1234'); ok(await wf(H, () => __dj.B2B.linked && __dj.B2B.state.partner.name === 'Marco', 20000), 'posto di chi è sparito: libero entro 15 s'); ok(await wf(G, () => __dj.B2B.linked), 'Marco di nuovo dentro');
   // telefono: bloccato (pagina congelata) e sbloccato, poi comando
   await H.evaluate(() => __dj.Remote.start(false)); await sleep(300);
   const url = await H.evaluate(() => __dj.Remote.url());

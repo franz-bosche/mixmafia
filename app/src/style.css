@@ -104,7 +104,11 @@ header .spacer{flex:1}
 .deck .badge{transition:background .3s var(--ease),color .3s,box-shadow .3s}
 .deck .title.swap,.deck .artist.swap{animation:swapIn .45s var(--ease)}
 @keyframes swapIn{from{opacity:0;transform:translateY(6px);filter:blur(3px)}to{opacity:1;transform:none;filter:none}}
-canvas.swap{animation:fadeIn .5s var(--ease)}
+/* brano che cambia: il vecchio sfuma, il nuovo entra */
+.deck .title,.deck .artist,.deck .overview,#waveA,#waveB{transition:opacity .4s var(--ease)}
+.deck.loading .title,.deck.loading .artist,.deck.loading .overview,#waveA.loading,#waveB.loading{opacity:0;transition-duration:.12s}
+.deck.loading.slow .title{opacity:.6}
+#libBody tr.sp td{padding:0;border:0;min-width:0}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
 #libBody tr.trk.in{animation:rowIn .35s var(--ease) both}
 @keyframes rowIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}

@@ -122,26 +122,33 @@ const AutomixUI = {
 
   // ---------- coda ----------
   queue(am) {
-    const el = $('#queue'), old = new Map(), seen = {}, vis = !!el.offsetParent;
-    if (vis) for (const d of [...el.children].slice(0, 40)) if (d.dataset.k) old.set(d.dataset.k, d.offsetTop);
-    const first = !el._n && !old.size; el._n = am.queue.length;
-    $('#amCount').textContent = am.queue.length; el.innerHTML = '';
-    if (am.queueSource) { const h = document.createElement('div'); h.className = 'hint'; h.textContent = am.queueSource; el.appendChild(h); }
-    if (!am.queue.length) { const h = document.createElement('div'); h.className = 'hint am-empty'; h.textContent = 'Vuota: il prossimo brano lo scelgo dalla libreria.'; el.appendChild(h); }
-    const f = document.createDocumentFragment();
+    const el = $('#queue'), at = new Map(), nodes = new Map(), seen = {}, vis = !!el.offsetParent;
+    for (const d of el.children) if (d.dataset.k) { nodes.set(d.dataset.k, d); if (vis && at.size < 40) at.set(d.dataset.k, d.offsetTop); }
+    const first = !el._n && !nodes.size; el._n = am.queue.length;
+    $('#amCount').textContent = am.queue.length;
+    for (const h of el.querySelectorAll('.hint')) h.remove();
+    const hint = (c, t) => { const h = document.createElement('div'); h.className = c; h.textContent = t; el.prepend(h); };
+    if (!am.queue.length) hint('hint am-empty', 'Vuota: il prossimo brano lo scelgo dalla libreria.');
+    if (am.queueSource) hint('hint', am.queueSource);
+    // i riquadri già presenti si tengono: a ogni passaggio esce solo il primo, rifarne centinaia ferma lo schermo
+    const b = (a, tt, p) => `<button class="qb" data-qa="${a}" title="${tt}" aria-label="${tt}">${this.svg(p)}</button>`, list = [];
     am.queue.forEach((t, i) => {
-      const d = document.createElement('div'), n = seen[t.id] = (seen[t.id] || 0) + 1; d.className = 'qitem'; d.dataset.k = t.id + '.' + n; d.dataset.cov = t.id;
-      const b = (a, tt, p) => `<button class="qb" data-qa="${a}" data-i="${i}" title="${tt}" aria-label="${tt}">${this.svg(p)}</button>`;
-      d.innerHTML = `<span class="n">${i + 1}</span>${covHtml(t)}<span class="t"><b>${escapeHtml(t.title)}</b><span>${t.a ? trackBpm(t).toFixed(1) : '--'}</span></span>${t.a ? keyChip(t.a.key.camelotNum, t.a.key.camelotLetter) : ''}<button class="entry" data-qe="${i}" title="Ingresso del brano">${ENTRY_NAMES[t.entry || 'auto']}</button><span class="qbs">${b('up', 'Sposta su', 'M6 15l6-6 6 6')}${b('down', 'Sposta giù', 'M6 9l6 6 6-6')}${b('rm', 'Togli dalla coda', 'M7 7l10 10M17 7L7 17')}</span>`;
-      f.append(d);
+      const n = seen[t.id] = (seen[t.id] || 0) + 1, k = t.id + '.' + n, h = `<span class="n"></span>${covHtml(t)}<span class="t"><b>${escapeHtml(t.title)}</b><span>${t.a ? trackBpm(t).toFixed(1) : '--'}</span></span>${t.a ? keyChip(t.a.key.camelotNum, t.a.key.camelotLetter) : ''}<button class="entry" data-qe="" title="Ingresso del brano">${ENTRY_NAMES[t.entry || 'auto']}</button><span class="qbs">${b('up', 'Sposta su', 'M6 15l6-6 6 6')}${b('down', 'Sposta giù', 'M6 9l6 6 6-6')}${b('rm', 'Togli dalla coda', 'M7 7l10 10M17 7L7 17')}</span>`;
+      let d = nodes.get(k); nodes.delete(k);
+      if (!d) { d = document.createElement('div'); d.className = 'qitem'; d.dataset.k = k; d.dataset.cov = t.id; }
+      if (d._h !== h) { d._h = h; d.innerHTML = h; d._i = -1; }
+      if (d._i !== i) { d._i = i; d.firstChild.textContent = i + 1; for (const e of d.querySelectorAll('[data-qa]')) e.dataset.i = i; d.querySelector('.entry').dataset.qe = i; }
+      list.push(d);
     });
-    el.append(f); this.covers(el);
+    for (const d of nodes.values()) d.remove();
+    let cur = el.querySelector('.qitem'); for (const d of list) { if (d === cur) cur = cur.nextElementSibling; else el.insertBefore(d, cur); }
+    this.covers(el);
     if (!vis || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
-    const ease = 'cubic-bezier(.2,.8,.2,1)';
-    [...el.querySelectorAll('.qitem')].slice(0, 40).forEach((d, i) => {
-      const y = old.get(d.dataset.k);
+    const ease = 'cubic-bezier(.2,.8,.2,1)', top = list.slice(0, 40).map((d) => d.offsetTop);
+    top.forEach((y1, i) => {
+      const d = list[i], y = at.get(d.dataset.k);
       if (y == null) d.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 260, delay: first ? Math.min(i, 8) * 25 : 0, easing: ease, fill: 'backwards' });
-      else if (y !== d.offsetTop) d.animate([{ transform: `translateY(${y - d.offsetTop}px)` }, { transform: 'none' }], { duration: 300, easing: ease });
+      else if (y !== y1) d.animate([{ transform: `translateY(${y - y1}px)` }, { transform: 'none' }], { duration: 300, easing: ease });
     });
   },
   // copertine non ancora lette: solo le prime della lista

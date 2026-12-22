@@ -156,11 +156,13 @@ const VoiceDB = {
   },
   async get(key) {
     const v = await this.tx('readonly', (a) => a.get(key)); if (!v || !v.pack) return null;
+    // i campioni stanno in un Blob: si leggono e si scrivono fuori dal thread della pagina, senza scatti
+    if (v.pack.d instanceof Blob) try { v.pack.d = new Int16Array(await v.pack.d.arrayBuffer()); } catch (e) { return null; }
     this.tx('readwrite', (a, u) => { u.put({ size: v.pack.d.byteLength, at: Date.now() }, key); }); return v;
   },
   del(k) { const r = IDBKeyRange.bound(k + '|', k + '|\uffff'); return this.tx('readwrite', (a, u) => { a.delete(r); u.delete(r); }); },
   put(key, v) {
-    const size = v.pack.d.byteLength;
+    const size = v.pack.d.byteLength; v.pack.d = new Blob([v.pack.d]);
     return (this.chain = this.chain.then(async () => {
       let max = this.MAX; try { const e = await navigator.storage.estimate(); max = Math.min(max, e.quota * 0.2); } catch (e) { }
       const all = []; await this.tx('readonly', (a, u) => { u.openCursor().onsuccess = (e) => { const c = e.target.result; if (c) { all.push([c.key, c.value]); c.continue(); } }; });
@@ -171,6 +173,8 @@ const VoiceDB = {
     }).catch(() => {}));
   }
 };
+// lascia passare un fotogramma tra due copie d'audio: un brano intero sono decine di MB, tutte insieme fanno uno scatto
+const breathe = () => new Promise(r => setTimeout(r, 16));
 // Stems: voce e base separate una volta per brano in un worker (src/stems-worker.js), poi il brano ha quattro canali:
 // sinistra, destra e voce (sinistra e destra). Il canale del mixer somma o toglie la voce con due guadagni: nessun calcolo durante il set,
 // nessun ritardo audio, e i cambi voce/base cadono sul beat esatto.
@@ -207,10 +211,12 @@ const Stems = {
         if (old && old.pack.n === buf.length) r = await this.call({ op: 'unpack', pack: old.pack, lev: old.lev, dur: buf.length / sr, grid }, [old.pack.d.buffer]).catch(() => null);
         if (!r) {
           await this.net;
-          const L = buf.getChannelData(0).slice(), R = buf.getChannelData(1).slice();
+          const L = buf.getChannelData(0).slice(); await breathe(); const R = buf.getChannelData(1).slice(); await breathe();
           r = await this.call({ op: 'separate', L, R, sr, grid, keep: true }, [L.buffer, R.buffer]); if (r.pack) VoiceDB.put(key, { pack: r.pack, lev: r.lev });
         }
-        const nb = this.withVoice(buf, r.voice, r.voiceR); nb._vb = r.beats; nb._vg = grid;
+        await breathe(); const nb = ctx.createBuffer(4, buf.length, sr), src = [buf.getChannelData(0), buf.getChannelData(1), r.voice, r.voiceR || r.voice];
+        for (let c = 0; c < 4; c++) { await breathe(); nb.copyToChannel(src[c], c); }
+        await breathe(); nb._voice = true; nb._vb = r.beats; nb._vg = grid;
         if (bufferCache.has(t.id)) cacheBuffer(t.id, nb);
         for (const x of [decks.A, decks.B]) if (x.track === t && x.buffer === buf) x.swapBuffer(nb);
         return true;
@@ -462,7 +468,9 @@ class Deck {
     if (!opts.force && Guard.on && Guard.onAir(this)) { toast(`Il deck ${this.id} è in onda: mettilo in pausa per caricare un altro brano`); return false; }
     const token = ++this.loadToken; this.failed = null;
     this.stop();
-    this.el.querySelector('.title').textContent = 'Caricamento…';
+    // titolo e waveform vecchi sfumano, quelli nuovi entrano quando il brano è pronto; la scritta compare solo se ci mette un po'
+    const fade = (on) => { for (const e of [this.el, $('#wave' + this.id)]) if (e) e.classList.toggle('loading', on); }; fade(true);
+    setTimeout(() => { if (token === this.loadToken && this.el.classList.contains('loading')) { this.el.querySelector('.title').textContent = 'Caricamento…'; this.el.classList.add('slow'); } }, 350);
     if (t.lazy) prepTrack(t);
     if (!t.a) Analyzer.bump(t);
     try {
@@ -478,7 +486,7 @@ class Deck {
       this.ch.setStems(1, 1); setStemUI(this, 1, 1); // un brano nuovo parte sempre intero, con voce e base
       this.setRate(1);
       this.prep();
-      this.renderOverview(); { const ov = this.el.querySelector('canvas'); if (ov) { ov.classList.remove('swap'); void ov.offsetWidth; ov.classList.add('swap'); } } updateDeckUI(this); renderLibraryMarks(); Mashup.refreshIfFollowing();
+      this.renderOverview(); updateDeckUI(this); this.el.classList.remove('slow'); requestAnimationFrame(() => { if (token === this.loadToken) fade(false); }); renderLibraryMarks(); Mashup.refreshIfFollowing();
       t.wasPlayed = true; if (lib.view === this.id) renderLibrary();
       // brano caricato a mano sul deck libero mentre l'Automix è attivo: diventa il prossimo (in entrambe le modalità)
       if (Automix.on && !Automix.trans && !Automix._loading && Automix.lead && Automix.lead.other === this && Automix.lead.playing) setTimeout(() => { if (Automix.on && !Automix.trans && this.track === t) Automix.prepareNext(t); }, 0);
@@ -488,7 +496,7 @@ class Deck {
     } catch (e) {
       console.error(e); toast('Impossibile leggere ' + t.name + ' (formato non supportato?)');
       if (token !== this.loadToken) return false;
-      this.failed = t; updateDeckUI(this); // resta il brano di prima: il deck deve dire quello che suona davvero
+      fade(false); this.el.classList.remove('slow'); this.failed = t; updateDeckUI(this); // resta il brano di prima: il deck deve dire quello che suona davvero
       if (Automix.on && !Automix.trans && !Automix._loading && !Automix.plan && Automix.lead && Automix.lead.other === this) Automix.prepareNext();
       return false;
     }
@@ -944,7 +952,7 @@ const Playlists = {
     if (cp) this._fix.dirty = true;
     const n = p ? this.waiting(tr) : tr.filter(x => !x.a && !x.lazy && x.status !== 'errore').length, h = p && $('#plBar .wait'); if (h) { h.textContent = this.waitText(n); h.title = this.waitTip(n); h.hidden = !n; }
     if (n) return;
-    const old = $$('#libBody tr').map(x => +x.dataset.id), now = libFiltered();
+    const old = LibRows.arr.map(x => x.id), now = libFiltered();
     if (now.length !== old.length || now.some((x, i) => x.id !== old[i])) renderLibrary(true);
   },
   waitText(n) { return `${n} in analisi`; },
@@ -1466,7 +1474,7 @@ const Parts = {
     if (!this.jobs.has(t.id)) this.jobs.set(t.id, (async () => {
       try {
         if (!await this.init()) return false;
-        const a = t.a, n = buf.length, mono = buf.getChannelData(0).slice(); if (buf.numberOfChannels > 1) { const r = buf.getChannelData(1); for (let i = 0; i < n; i++) mono[i] = (mono[i] + r[i]) / 2; }
+        const a = t.a, n = buf.length, mono = buf.getChannelData(0).slice(); if (buf.numberOfChannels > 1) { const r = buf.getChannelData(1); for (let i = 0; i < n;) { await breathe(); for (const e = Math.min(n, i + 2e6); i < e; i++) mono[i] = (mono[i] + r[i]) / 2; } }
         const beats = []; for (let k = 0; k < a.nBeats; k++) { const p = gPosOfBeat(a, k); if (p < a.duration) beats.push(p); }
         const r = await this.call({ op: 'parts', mono, sr: buf.sampleRate, beats }, [mono.buffer]); if (t.a !== a) return false;
         a.parts = this.sections(r, beats); DB.put('ana', t.key, a); refreshGrid(t); Automix.partsReady(t); return true;
@@ -1637,18 +1645,43 @@ function rowHtml(t) {
     `<td class="num">${a ? `<span class="en" style="--e:${a.energy}">${a.energy}<i></i></span>` : '--'}</td><td class="num">${a ? fmtDur(a.duration) : '--'}</td>` +
     `<td class="act"><div class="rowact"><button data-act="A">A</button> <button data-act="B">B</button> <button data-act="Q" title="Aggiungi alla scaletta Automix">+Q</button> <button data-act="M" title="Mostra con quali brani si abbina meglio (BPM e tonalità)" aria-label="Abbina"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="12" r="5.5"/><circle cx="15" cy="12" r="5.5"/></svg></button> ${Playlists.editable(Playlists.atView(lib.view)) ? '<button data-act="up" title="Sposta su">↑</button> <button data-act="down" title="Sposta giù">↓</button> <button data-act="PX" title="Togli dalla playlist">−</button>' : '<button data-act="P" title="Aggiungi alla playlist attiva (o trascina il brano su una playlist)">+P</button> <button data-act="X" title="Togli dalla libreria">✕</button>'}</div></td>`;
 }
-// quiet: ridisegna senza animazione d'ingresso e senza perdere il punto in cui si era arrivati
-function renderLibrary(quiet) {
-  const body = $('#libBody'), box = $('#lib'), top = box.scrollTop; body.innerHTML = ''; LibCovers.reset();
-  const frag = document.createDocumentFragment();
-  let k = 0;
-  for (const t of libFiltered()) {
-    const tr = document.createElement('tr'); const anim = !quiet && k < 24; tr.className = anim ? 'trk in' : 'trk'; if (anim) tr.style.animationDelay = (k * 14) + 'ms'; k++; tr.dataset.id = t.id; tr.draggable = true; tr.innerHTML = rowHtml(t);
-    if (lib.sel === t) tr.classList.add('sel');
-    frag.appendChild(tr); if (t.cover === undefined) LibCovers.watch(tr);
+// Righe della tabella: con liste lunghe stanno nella pagina solo quelle vicine a quelle visibili, il resto è spazio vuoto sopra e sotto.
+// Così cambiare ordine a 400 brani costa come cambiarlo a 60 (prima il browser rimisurava tutto: 0,2-0,6 s di blocco).
+const LibRows = {
+  ALL: 120, PAD: 24, arr: [], h: 37, a: 0, b: 0, up: null, dn: null,
+  row(i, anim) {
+    const t = this.arr[i], tr = document.createElement('tr'); tr.className = anim >= 0 ? 'trk in' : 'trk'; if (anim >= 0) tr.style.animationDelay = (anim * 14) + 'ms';
+    tr.dataset.id = t.id; tr.draggable = true; tr.innerHTML = rowHtml(t); markRow(tr); if (t.cover === undefined) LibCovers.watch(tr); return tr;
+  },
+  gap() { const tr = document.createElement('tr'), td = tr.insertCell(); tr.className = 'sp'; td.colSpan = 8; return tr; },
+  range() { const box = $('#lib'), n = this.arr.length, v = Math.ceil((box.clientHeight || 600) / this.h), i = clamp(Math.floor(box.scrollTop / this.h), 0, Math.max(0, n - v)); return [Math.max(0, i - this.PAD), Math.min(n, i + v + this.PAD), i, Math.min(n, i + v + 1)]; },
+  size() { for (const [tr, n] of [[this.up, this.a], [this.dn, this.arr.length - this.b]]) { tr.hidden = !n; tr.firstChild.style.height = n * this.h + 'px'; } },
+  set(arr, quiet) {
+    const body = $('#libBody'), box = $('#lib'), top = box.scrollTop, all = arr.length <= this.ALL; this.arr = arr; const [from, to, v, e] = this.range();
+    if (all) { this.a = 0; this.b = arr.length; this.up = this.dn = null; } else { this.a = from; this.b = to; }
+    const rows = []; for (let i = this.a, k = 0; i < this.b; i++) rows.push(this.row(i, !quiet && i >= v && i < e && k < 24 ? k++ : -1));
+    if (!all) { this.up = this.gap(); this.dn = this.gap(); this.size(); rows.unshift(this.up); rows.push(this.dn); }
+    body.replaceChildren(...rows);
+    this.fit();
+    if (box.scrollTop !== top) box.scrollTop = top; this.scroll();
+  },
+  // altezza vera di una riga (cambia con la finestra bassa): gli spazi vuoti si calcolano da qui
+  fit() { const tr = this.up && this.up.nextSibling, h = tr && tr !== this.dn ? tr.getBoundingClientRect().height : 0; if (h > 10 && Math.abs(h - this.h) > 0.05) { this.h = h; this.size(); } },
+  // scorrendo si tolgono le righe uscite da un lato e si aggiungono quelle che stanno per entrare dall'altro
+  scroll() {
+    if (!this.up) return; const [a, b, i, e] = this.range(), n = this.arr.length;
+    if ((this.a === 0 || i - this.a >= 8) && (this.b === n || this.b - e >= 8)) return;
+    const body = $('#libBody'), keep = a < this.b && b > this.a;
+    if (!keep) { while (this.up.nextSibling !== this.dn) this.up.nextSibling.remove(); this.a = this.b = a; }
+    while (this.a < a) { this.up.nextSibling.remove(); this.a++; }
+    while (this.b > b) { this.dn.previousSibling.remove(); this.b--; }
+    if (this.a > a) { const f = document.createDocumentFragment(); for (let k = a; k < this.a; k++) f.append(this.row(k, -1)); body.insertBefore(f, this.up.nextSibling); this.a = a; }
+    if (this.b < b) { const f = document.createDocumentFragment(); for (let k = this.b; k < b; k++) f.append(this.row(k, -1)); body.insertBefore(f, this.dn); this.b = b; }
+    this.size();
   }
-  body.appendChild(frag); if (quiet) box.scrollTop = top; markSort(); renderLibraryMarks(); updateCounts();
-}
+};
+// quiet: ridisegna senza animazione d'ingresso e senza perdere il punto in cui si era arrivati
+function renderLibrary(quiet) { LibCovers.reset(); LibRows.set(libFiltered(), quiet); markSort(); updateCounts(); }
 // le righe cambiate si ridisegnano insieme: al fotogramma dopo, oppure ogni 250 ms quando ne arrivano tante (ogni volta il browser rimisura tutta la tabella)
 const dirtyRows = new Set(); let rowsTimer = 0, rowsFrame = 0, rowsBusy = 0;
 function renderRow(t) {
@@ -1665,14 +1698,13 @@ function flushRows() {
   if (dirtyRows.size > 8) rowsBusy = performance.now() + 250;
   dirtyRows.clear();
 }
-function renderLibraryMarks() {
-  $$('#libBody tr').forEach(tr => {
-    const id = +tr.dataset.id;
-    tr.classList.toggle('playingA', !!(decks.A && decks.A.track && decks.A.track.id === id));
-    tr.classList.toggle('playingB', !!(decks.B && decks.B.track && decks.B.track.id === id));
-    tr.classList.toggle('sel', !!(lib.sel && lib.sel.id === id));
-  });
+function markRow(tr) {
+  const id = +tr.dataset.id;
+  tr.classList.toggle('playingA', !!(decks.A && decks.A.track && decks.A.track.id === id));
+  tr.classList.toggle('playingB', !!(decks.B && decks.B.track && decks.B.track.id === id));
+  tr.classList.toggle('sel', !!(lib.sel && lib.sel.id === id));
 }
+function renderLibraryMarks() { $$('#libBody tr.trk').forEach(markRow); }
 const byId = (id) => lib.tracks.find(t => t.id === +id);
 
 // ======================= Mashup =======================
@@ -1919,11 +1951,12 @@ const Automix = {
   // ordina una lista di brani per compatibilità a partire da "start"
   orderByCompat(list, start) {
     const rest = list.filter(t => t.a), out = [];
+    const mode = ($('#amEnergy') || { value: 'keep' }).value; // letto una volta sola: i confronti sono decine di migliaia
     let cur = start && start.a ? start : rest.shift();
     if (cur && !start) out.push(cur);
     while (rest.length) {
       let bi = 0, bs = -1;
-      rest.forEach((t, i) => { const s = this.pairScore(cur, t, out.length); if (s > bs) { bs = s; bi = i; } });
+      rest.forEach((t, i) => { const s = this.pairScore(cur, t, out.length, mode); if (s > bs) { bs = s; bi = i; } });
       cur = rest.splice(bi, 1)[0]; out.push(cur);
     }
     return out.concat(list.filter(t => !t.a));
@@ -3736,7 +3769,7 @@ function init() {
   try { const v = localStorage.mmBpmRange; if (v && [...$('#bpmRange').options].some(o => o.value === v)) $('#bpmRange').value = v; } catch (e) { }
   $('#bpmRange').onchange = () => { try { localStorage.mmBpmRange = $('#bpmRange').value; } catch (e) { } lib.tracks.forEach(t => { if (t.lazy) return; t.a = null; Analyzer.enqueue(t); }); toast('Rianalisi con il nuovo intervallo BPM'); };
   $$('th[data-sort]').forEach(th => th.onclick = () => sortLib(th.dataset.sort));
-  const libEl = $('#lib');
+  const libEl = $('#lib'); libEl.addEventListener('scroll', () => LibRows.scroll(), { passive: true }); new ResizeObserver(() => { LibRows.fit(); LibRows.scroll(); }).observe(libEl);
   libEl.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); libEl.classList.add('drag'); } });
   libEl.addEventListener('dragleave', () => libEl.classList.remove('drag'));
   libEl.addEventListener('drop', async (e) => {

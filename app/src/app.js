@@ -874,15 +874,17 @@ const Playlists = {
     return this._fix.arr.slice();
   },
   waiting(arr) { return arr.filter(t => !t.a && t.status !== 'errore').length; },
-  // analisi di un brano finita: cambia solo il contatore; la tabella si riordina una volta, quando non ne manca nessuno
+  // analisi di un brano finita: cambia solo il contatore; la tabella si riordina una volta, quando non ne manca nessuno.
+  // Vale per la compatibilità e per le colonne che dipendono dall'analisi (BPM, tonalità, energia, durata).
   analyzed(t) {
-    if (lib.order !== 'compat' || !this._fix) return;
-    const p = this.atView(lib.view), tr = p ? this.tracks(p) : []; if (!tr.includes(t)) return;
-    this._fix.dirty = true;
-    const n = this.waiting(tr), h = $('#plBar .wait'); if (h) { h.textContent = this.waitText(n); h.hidden = !n; }
+    const cp = lib.order === 'compat', p = this.atView(lib.view);
+    if (!(cp ? p && this._fix : ANA_SORT.has(lib.sort.k))) return;
+    const tr = p ? this.tracks(p) : lib.tracks; if (!tr.includes(t)) return;
+    if (cp) this._fix.dirty = true;
+    const n = p ? this.waiting(tr) : tr.filter(x => !x.a && !x.lazy && x.status !== 'errore').length, h = p && $('#plBar .wait'); if (h) { h.textContent = this.waitText(n); h.hidden = !n; }
     if (n) return;
-    const old = this._fix.arr, now = this.shown(p);
-    if (now.length !== old.length || now.some((x, i) => x !== old[i])) renderLibrary(true);
+    const old = $$('#libBody tr').map(x => +x.dataset.id), now = libFiltered();
+    if (now.length !== old.length || now.some((x, i) => x.id !== old[i])) renderLibrary(true);
   },
   waitText(n) { return n === 1 ? '1 brano ancora in analisi: l\'ordine si completa quando finisce' : `${n} brani ancora in analisi: l'ordine si completa una volta sola, quando finiscono`; },
 
@@ -991,7 +993,8 @@ const Playlists = {
       const go = e.target.closest('[data-go]'); if (go) { const n = this.atView(go.dataset.go); if (n) { this.reveal(n); this.setOpen(go.dataset.go, true); setLibView(go.dataset.go); this.renderSide(); } return; }
       const b = e.target.closest('[data-pla]'), a = b && b.dataset.pla, p = this.atView(lib.view); if (!a || !p) return;
       if (a === 'pl' || a === 'compat') { lib.order = a; lib.sort = { k: 'idx', dir: 1 }; this._fix = null; updateLibHeader(); renderLibrary(); if (a === 'compat') this.wakeView(p); }
-      else if (a === 'play') this.play({ name: p.name + (lib.order === 'compat' ? ' (per compatibilità)' : ''), fixed: this.shown(p) }, true);
+      else if (a === 'bpm') { sortLib('bpm'); this.wakeView(p); }
+      else if (a === 'play') this.play({ name: p.name + (lib.order === 'compat' ? ' (per compatibilità)' : lib.sort.k === 'bpm' ? ` (per BPM ${lib.sort.dir > 0 ? 'crescente' : 'decrescente'})` : ''), fixed: this.shown(p) }, true);
       else if (a === 'queue') { const tr = this.shown(p); wake(tr); Automix.addMany(tr); toast(tr.length + ' brani in coda Automix'); }
       else if (a === 'copy') { const n = this.copyToOwn(p); this.reveal(n); setLibView(this.viewOf(n)); this.renderSide(); toast('Copiata tra le tue playlist: ora puoi modificarla'); }
       else if (a === 'del') { if (b.dataset.sure) this.remove(p); else { b.dataset.sure = 1; b.textContent = 'Conferma'; } }
@@ -1052,12 +1055,12 @@ function updateLibHeader() {
   if (!p) { bar.hidden = true; return; }
   const trail = Playlists.trail(p), kids = Playlists.kids(p), miss = Playlists.missing(p), tr = Playlists.tracks(p), compat = lib.order === 'compat';
   const grp = p.path != null ? (p.dev || 'PC') + ' › Cartelle' : Playlists.group(p) ? (p.dev ? p.dev + ' › ' : '') + Playlists.SRC[p.src] : '';
-  const can = p.path == null && !p.dev, wait = compat ? Playlists.waiting(tr) : 0;
+  const can = p.path == null && !p.dev, bpm = !compat && lib.sort.k === 'bpm', wait = compat || ANA_SORT.has(lib.sort.k) ? Playlists.waiting(tr) : 0;
   const sorted = !compat && lib.sort.k !== 'idx';
   bar.hidden = false;
   bar.innerHTML = `<div class="crumbs">${grp ? `<span>${escapeHtml(grp)}</span><i>›</i>` : ''}${trail.slice(0, -1).map(n => `<button data-go="${escapeHtml(Playlists.viewOf(n))}">${escapeHtml(n.name)}</button><i>›</i>`).join('')}<b class="plname"${can ? ' title="Doppio clic per rinominare"' : ''}>${escapeHtml(p.name)}</b><span class="hint">${tr.length} brani${miss ? ` · ${miss} non trovati` : ''}</span></div>` +
     `<div class="spacer"></div>` +
-    (tr.length > 1 ? `<div class="seg mini" title="La tabella mostra i brani nell'ordine in cui li suona l'Automix"><button data-pla="pl" class="${!compat && !sorted ? 'on' : ''}">${p.folder ? 'Ordine originale' : 'Ordine playlist'}</button><button data-pla="compat" class="${compat ? 'on' : ''}">Per compatibilità</button></div><button data-pla="play" title="Suona i brani dall'1 in poi, nell'ordine che vedi qui sotto">▶ Avvia Automix</button>` : '') +
+    (tr.length > 1 ? `<div class="seg mini" title="La tabella mostra i brani nell'ordine in cui li suona l'Automix"><button data-pla="pl" class="${!compat && !sorted ? 'on' : ''}">${p.folder ? 'Ordine originale' : 'Ordine playlist'}</button><button data-pla="compat" class="${compat ? 'on' : ''}">Per compatibilità</button><button data-pla="bpm" class="${bpm ? 'on' : ''}" title="Dal più lento al più veloce, per aprire la pista e salire. Ripremi per invertire">Per BPM ${bpm && lib.sort.dir < 0 ? '↓' : '↑'}</button></div><button data-pla="play" title="Suona i brani dall'1 in poi, nell'ordine che vedi qui sotto">▶ Avvia Automix</button>` : '') +
     (tr.length ? '<button data-pla="queue">+ In coda</button>' : '') +
     (p.dev || p.path != null ? `<button data-pla="copy" title="Crea una copia modificabile tra le tue playlist">Copia tra le mie</button>` : '') +
     (can ? `<button data-pla="del" title="${p.folder && Playlists.own(p) ? 'Elimina la cartella: le playlist dentro restano' : 'I brani restano in libreria'}">Elimina</button>` : '') +
@@ -1521,10 +1524,21 @@ function libFiltered() {
   if (plv) return arr; // già nell'ordine scelto (Playlists.shown)
   return sortTracks(arr, k, dir);
 }
+const ANA_SORT = new Set(['bpm', 'key', 'energy', 'dur']);
+const AZ = new Intl.Collator('it', { numeric: true, sensitivity: 'base' });
+// chi non ha ancora il valore (analisi in corso, artista vuoto) resta in fondo in tutti e due i sensi
 function sortTracks(arr, k, dir) {
-  const val = (t) => k === 'idx' ? t.id : k === 'title' ? t.title.toLowerCase() : k === 'artist' ? t.artist.toLowerCase() : k === 'bpm' ? trackBpm(t) : k === 'key' ? (t.a ? t.a.key.camelotNum * 2 + (t.a.key.camelotLetter === 'B' ? 1 : 0) : 99) : k === 'energy' ? (t.a ? t.a.energy : 0) : (t.a ? t.a.duration : 0);
-  arr.sort((x, y) => { const a = val(x), b = val(y); return (a < b ? -1 : a > b ? 1 : 0) * dir; });
-  return arr;
+  const val = (t) => k === 'idx' ? t.id : k === 'title' ? t.title.trim() : k === 'artist' ? t.artist.trim() : !t.a ? null : k === 'bpm' ? trackBpm(t) : k === 'key' ? t.a.key.camelotNum * 2 + (t.a.key.camelotLetter === 'B' ? 1 : 0) : k === 'energy' ? t.a.energy : t.a.duration;
+  const m = new Map(arr.map(t => [t, val(t)])), no = (v) => v == null || v === '';
+  return arr.sort((x, y) => { const a = m.get(x), b = m.get(y); if (no(a) || no(b)) return no(a) - no(b); return (typeof a === 'string' ? AZ.compare(a, b) : a - b) * dir; });
+}
+// clic su una colonna o su "Per BPM": primo clic crescente (A-Z), secondo decrescente (Z-A)
+function sortLib(k) {
+  lib.sort = { k, dir: lib.order !== 'compat' && lib.sort.k === k ? -lib.sort.dir : 1 }; lib.order = 'pl';
+  updateLibHeader(); renderLibrary();
+}
+function markSort() {
+  $$('th[data-sort]').forEach(th => { const on = lib.order !== 'compat' && lib.sort.k === th.dataset.sort; if (on) th.setAttribute('aria-sort', lib.sort.dir > 0 ? 'ascending' : 'descending'); else th.removeAttribute('aria-sort'); });
 }
 // copertine in libreria: miniature lette una alla volta e solo per le righe che si vedono (oggetto Cover, comandi a mano)
 function covHtml(t) { return t.cover ? `<i class="cov" style="background-image:url('${t.cover}')"></i>` : '<i class="cov none"></i>'; }
@@ -1565,7 +1579,7 @@ function renderLibrary(quiet) {
     if (lib.sel === t) tr.classList.add('sel');
     frag.appendChild(tr); if (t.cover === undefined) LibCovers.watch(tr);
   }
-  body.appendChild(frag); if (quiet) box.scrollTop = top; renderLibraryMarks(); updateCounts();
+  body.appendChild(frag); if (quiet) box.scrollTop = top; markSort(); renderLibraryMarks(); updateCounts();
 }
 function renderRow(t) { const tr = $(`#libBody tr[data-id="${t.id}"]`); if (tr) { tr.innerHTML = rowHtml(t); } if (lib.sel === t) Info.render(t); }
 function renderLibraryMarks() {
@@ -3626,7 +3640,7 @@ function init() {
   $('#folderInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
   $('#search').oninput = (e) => { lib.q = e.target.value; renderLibrary(); };
   $('#bpmRange').onchange = () => { lib.tracks.forEach(t => { if (t.lazy) return; t.a = null; Analyzer.enqueue(t); }); toast('Rianalisi con il nuovo intervallo BPM'); };
-  $$('th[data-sort]').forEach(th => th.onclick = () => { const k = th.dataset.sort; lib.sort = { k, dir: lib.sort.k === k ? -lib.sort.dir : 1 }; lib.order = 'pl'; updateLibHeader(); renderLibrary(); });
+  $$('th[data-sort]').forEach(th => th.onclick = () => sortLib(th.dataset.sort));
   const libEl = $('#lib');
   libEl.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); libEl.classList.add('drag'); } });
   libEl.addEventListener('dragleave', () => libEl.classList.remove('drag'));

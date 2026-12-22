@@ -3725,7 +3725,9 @@ function init() {
   $('#fileInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
   $('#folderInput').onchange = (e) => { addFiles(e.target.files); e.target.value = ''; };
   $('#search').oninput = (e) => { lib.q = e.target.value; renderLibrary(); };
-  $('#bpmRange').onchange = () => { lib.tracks.forEach(t => { if (t.lazy) return; t.a = null; Analyzer.enqueue(t); }); toast('Rianalisi con il nuovo intervallo BPM'); };
+  // intervallo BPM ricordato: tornando a 80–160 a ogni apertura, chi ne usa un altro rianalizzava tutta la libreria ogni volta
+  try { const v = localStorage.mmBpmRange; if (v && [...$('#bpmRange').options].some(o => o.value === v)) $('#bpmRange').value = v; } catch (e) { }
+  $('#bpmRange').onchange = () => { try { localStorage.mmBpmRange = $('#bpmRange').value; } catch (e) { } lib.tracks.forEach(t => { if (t.lazy) return; t.a = null; Analyzer.enqueue(t); }); toast('Rianalisi con il nuovo intervallo BPM'); };
   $$('th[data-sort]').forEach(th => th.onclick = () => sortLib(th.dataset.sort));
   const libEl = $('#lib');
   libEl.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); libEl.classList.add('drag'); } });

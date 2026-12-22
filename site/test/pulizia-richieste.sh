@@ -3,7 +3,7 @@
 # uso: bash site/test/pulizia-richieste.sh   (serve PostgreSQL installato)
 set -euo pipefail
 cd "$(dirname "$0")/../supabase"
-BIN=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | tail -1 || true); [ -n "$BIN" ] || BIN=$(dirname "$(command -v initdb)")
+BIN=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true); [ -n "$BIN" ] || BIN=$(dirname "$(command -v initdb)")
 D=$(mktemp -d); RUN=(); [ "$(id -u)" = 0 ] && { chown postgres "$D"; RUN=(runuser -u postgres --); }
 trap '"${RUN[@]}" "$BIN/pg_ctl" -D "$D/db" -m immediate stop >/dev/null 2>&1 || true; rm -rf "$D"' EXIT
 "${RUN[@]}" "$BIN/initdb" -D "$D/db" -U postgres -A trust >/dev/null

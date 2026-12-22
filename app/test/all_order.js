@@ -21,15 +21,15 @@ for n,hz in enumerate(${JSON.stringify(HZ)}):
   assert.equal(await on(), 'pl'); assert.equal(await p.locator('#plBar [data-pla=queue],#plBar [data-pla=copy],#plBar [data-pla=del]').count(), 0);
   assert.match(await p.$eval('#plBar', e => e.innerText), /Tutti i brani\s*6[\s\S]*Automatico/);
   // automatico: nessuna scaletta, sceglie da solo
-  await seg('play'); await p.waitForFunction(() => __dj.Automix.on); assert.equal(await p.evaluate(() => __dj.Automix.queue.length), 0);
+  await seg('play'); await p.waitForFunction(() => __dj.Automix.on); assert.equal(await p.evaluate(() => __dj.SetPath.fixed()), 0); // in coda solo il percorso, niente scaletta del DJ
   // a set in corso: per BPM, il brano in onda resta e dopo viene la scala
   await seg('bpm'); const up = await order(); assert.deepEqual(up, ['v3', 'v5', 'v0', 'v2', 'v1', 'v4'].map(x => x + '.wav'));
   const cur = await p.evaluate(() => __dj.Automix.lead.track.name); await seg('play'); await p.waitForTimeout(1500);
   assert.equal(await p.evaluate(() => __dj.Automix.lead.track.name), cur, 'il brano in onda non cambia'); assert(await p.evaluate(() => __dj.Automix.on && __dj.Automix.lead.playing));
   const q = await p.evaluate(() => [__dj.Automix.lead.other.track, ...__dj.Automix.queue].map(t => t.name)), i = up.indexOf(cur), want = [...up.slice(i + 1), ...up.slice(0, i)]; assert.deepEqual(q.slice(-want.length + 1), want.slice(1));
   // di nuovo automatico: via la scaletta, resta quello messo a mano
-  await p.evaluate(() => { const P = __dj.Automix; const t = { ...__dj.lib.tracks[0] }; __dj.__m = t; P.queue.push(t); }); await seg('pl'); await seg('play'); await p.waitForTimeout(500);
-  assert(await p.evaluate(() => __dj.Automix.queue.every(t => t === __dj.__m) && __dj.Automix.on)); await stop();
+  await p.evaluate(() => { const P = __dj.Automix; const t = { ...__dj.lib.tracks[0] }; __dj.__m = t; P.add(t); }); await seg('pl'); await seg('play'); await p.waitForTimeout(500);
+  assert(await p.evaluate(() => __dj.Automix.queue.slice(0, __dj.SetPath.fixed()).every(t => t === __dj.__m) && __dj.SetPath.fixed() === 1 && __dj.Automix.on)); await stop();
   // da fermo parte dal primo; ordine per titolo compreso; si ricorda la scelta quando si torna
   await seg('bpm'); await seg('play'); await p.waitForFunction(() => __dj.Automix.on); assert.deepEqual(await set(), up); await stop();
   await seg('compat'); await p.evaluate(() => { const P = __dj.Playlists; P.create('Uno', __dj.lib.tracks.slice(0, 3).map(t => t.key)); __dj.setLibView('pl:' + P.list[0].id); }); assert.equal(await on(), 'pl', 'la playlist si apre nel suo ordine');
@@ -49,7 +49,7 @@ for n,hz in enumerate(${JSON.stringify(HZ)}):
   assert(await p.evaluate(() => { const P = __dj.Playlists, a = P.shown(P.ALL).map(t => t.id).join(), T = __dj.lib.tracks, r = __dj.Automix.orderByCompat(T, null).map(t => t.id).join(); return a === r; }), 'stesso ordine');
   // Automix premuto mentre sta ancora ordinando: aspetta l'ordine giusto
   await seg('pl'); await p.evaluate(() => { __lt.length = 0; }); await seg('compat'); await seg('play'); await p.waitForFunction(() => __dj.Automix.queue.length > 1000, null, { timeout: 20000 });
-  assert(await p.evaluate(() => { const P = __dj.Playlists, A = __dj.Automix, w = P._fix.arr.filter(t => !t.lazy).slice(2).map(t => t.id).join(); return A.queue.map(t => t.id).join() === w && document.querySelectorAll('#queue .qitem').length === 150; }));
+  assert(await p.evaluate(() => { const P = __dj.Playlists, A = __dj.Automix, w = P._fix.arr.filter(t => !t.lazy).slice(2).map(t => t.id).join(); return A.queue.map(t => t.id).join() === w && document.querySelectorAll('#queue .qitem:not(.bye)').length === 150; }));
   console.log('avvio con 2000 in coda, blocco più lungo', Math.max(0, ...await p.evaluate(() => __lt)), 'ms');
   assert.deepEqual(errs, []); console.log('ok tutto'); await b.close();
 })().catch(e => { console.error(e); process.exit(1); });

@@ -7,7 +7,7 @@
   "rewrites": [
     {
       "source": "/r/:code",
-      "destination": "/r.html"
+      "destination": "/r"
     }
   ],
   "headers": [

@@ -38,10 +38,12 @@ const Backup = {
   // a pezzi corti: si può salvare anche mentre la musica suona
   async rest() { const t = performance.now(); if (t - (this._br || 0) > 10) { await new Promise((r) => setTimeout(r, 0)); this._br = performance.now(); } },
   async lines(f, each, tick = () => { }) {
-    let got = 0, buf = '', i = 0; const count = new TransformStream({ transform(c, x) { got += c.byteLength; x.enqueue(c); } });
+    const MAX_BYTES = 50 * 1024 * 1024;
+    let got = 0, seen = 0, buf = '', i = 0; const count = new TransformStream({ transform(c, x) { got += c.byteLength; x.enqueue(c); } });
     const r = f.stream().pipeThrough(count).pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
     for (;;) {
       const { value, done } = await r.read(); if (done) break;
+      seen += value.length; if (seen > MAX_BYTES) throw new Error('backup troppo grande');
       const p = (buf + value).split('\n'); buf = p.pop(); for (const s of p) { await each(s, i++); await this.rest(); } if (p.length) tick(Math.min(1, got / f.size));
     }
     if (buf) throw new Error('file tagliato');

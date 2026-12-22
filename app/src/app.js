@@ -188,6 +188,7 @@ const Stems = {
       try {
         const w = new Worker(URL.createObjectURL(new Blob([$('#stems-src').textContent], { type: 'text/javascript' })));
         w.onmessage = (e) => { const c = this.cb.get(e.data.id); this.cb.delete(e.data.id); c && c(e.data); };
+        w.onerror = (e) => { console.error('Worker voce:', e); const err = { error: e.message || 'worker error' }; for (const [id, c] of this.cb) { this.cb.delete(id); c(err); } this.jobs.clear(); };
         this.worker = w; this.ok = true; this.net = this.loadNet();
       } catch (e) { console.warn('Separazione voce non disponibile', e); this.worker = false; }
     }
@@ -533,7 +534,7 @@ class Deck {
     if (this.loop) { s.loop = true; s.loopStart = this.loop.start; s.loopEnd = this.loop.end; }
     s.connect(this.ch.gate);
     s.start(when, pos);
-    s.onended = () => { if (this.src === s) { this.playing = false; this.pausedPos = this.buffer.duration; this.src = null; updateDeckUI(this); } };
+    s.onended = () => { Deck._dropSrc(s); if (this.src === s) { this.playing = false; this.pausedPos = this.buffer.duration; this.src = null; updateDeckUI(this); } };
     this.src = s; this.playing = true; this.playedAt = performance.now();
     this.segs = [{ t: when, pos, rate: this.rateNow }];
     updateDeckUI(this);
@@ -546,11 +547,12 @@ class Deck {
     const when = ctx.currentTime + 0.05, r = this.rate, pos = this.posAt(when), o = this.src;
     const s = ctx.createBufferSource(); s.buffer = nb; s.playbackRate.value = r;
     if (this.loop) { s.loop = true; s.loopStart = this.loop.start; s.loopEnd = this.loop.end; }
-    s.connect(this.ch.gate); s.start(when, pos); o.onended = () => o.disconnect(); o.stop(when);
-    s.onended = () => { if (this.src === s) { this.playing = false; this.pausedPos = this.buffer.duration; this.src = null; updateDeckUI(this); } };
+    s.connect(this.ch.gate); s.start(when, pos); o.onended = () => Deck._dropSrc(o); o.stop(when);
+    s.onended = () => { Deck._dropSrc(s); if (this.src === s) { this.playing = false; this.pausedPos = this.buffer.duration; this.src = null; updateDeckUI(this); } };
     this.src = s; this.segs = this.segs.filter(x => x.t < when); this.segs.push({ t: when, pos, rate: r });
   }
-  killSrc() { if (this.src) { const s = this.src; this.src = null; try { s.onended = null; s.stop(); } catch (e) { } s.disconnect(); } }
+  static _dropSrc(s) { if (!s) return; try { s.disconnect(); } catch (e) { } if (s._dry) { try { s._dry.disconnect(); } catch (e) { } s._dry = null; } if (s._g) { try { s._g.disconnect(); } catch (e) { } s._g = null; } }
+  killSrc() { if (this.src) { const s = this.src; this.src = null; try { s.onended = null; s.stop(); } catch (e) { } Deck._dropSrc(s); } }
   pause() { if (!this.playing) return; this.pausedPos = this.pos; this.killSrc(); this.playing = false; updateDeckUI(this); }
   stop() { this.pause(); this.playing = false; }
   // play/pausa (schermo, Spazio, console, telefono): una sola pressione, sempre. In Automix si ferma anche lui e aspetta
@@ -789,6 +791,7 @@ async function restoreLibrary() {
 }
 function removeTrack(t) {
   if (decks.A.track === t || decks.B.track === t) { toast('Il brano è su un deck: scaricalo prima'); return; }
+  if (t.cover) { try { URL.revokeObjectURL(t.cover); } catch (e) { } t.cover = undefined; }
   lib.tracks = lib.tracks.filter(x => x !== t); DB.del('files', t.key); VoiceDB.del(t.key);
   Automix.queue = Automix.queue.filter(x => x !== t); Automix.renderQueue && Automix.renderQueue();
   if (lib.sel === t) lib.sel = null;
@@ -1521,6 +1524,7 @@ const Parts = {
         try {
           const w = this.worker = new Worker(URL.createObjectURL(new Blob([$('#parts-src').textContent], { type: 'text/javascript' })));
           w.onmessage = (e) => { const c = this.cb.get(e.data.id); this.cb.delete(e.data.id); c && c(e.data); };
+          w.onerror = (e) => { console.error('Worker parti:', e); const err = { error: e.message || 'worker error' }; for (const [id, c] of this.cb) { this.cb.delete(id); c(err); } this.jobs.clear(); };
           this.call({ op: 'net', net }).then(() => res(true), (e) => { console.warn('Parti del brano non disponibili', String(e)); res(false); });
         } catch (e) { console.warn('Parti del brano non disponibili', String(e)); res(false); }
       };
@@ -1561,7 +1565,9 @@ const Analyzer = {
       this.workers = [];
       for (let i = 0; i < this.max; i++) {
         const w = new Worker(url);
-        w.onmessage = (e) => { const c = this.cb.get(e.data.id); this.cb.delete(e.data.id); c && c(e.data); };
+        w._cbs = new Set();
+        w.onmessage = (e) => { const c = this.cb.get(e.data.id); w._cbs.delete(e.data.id); this.cb.delete(e.data.id); c && c(e.data); };
+        w.onerror = (e) => { console.error('Worker analisi:', e); const err = { error: e.message || 'worker error' }; for (const id of w._cbs) { const c = this.cb.get(id); this.cb.delete(id); c && c(err); } w._cbs.clear(); if (this.used) this.used.delete(w); };
         this.workers.push(w);
       }
     } catch (e) { console.warn('Worker non disponibile, analisi nel thread principale', e); this.workers = null; }
@@ -1604,7 +1610,7 @@ const Analyzer = {
       const opts = { minBpm: +$('#bpmRange').value };
       let r;
       if (this.workers) {
-        r = await new Promise((res, rej) => { const id = this.seq++; this.cb.set(id, (d) => d.error ? rej(new Error(d.error)) : res(d.result)); this.workers[slot % this.workers.length].postMessage({ id, mono, sr: buf.sampleRate, opts }, [mono.buffer]); });
+        r = await new Promise((res, rej) => { const id = this.seq++; const w = this.workers[slot % this.workers.length]; if (w._cbs) w._cbs.add(id); this.cb.set(id, (d) => d.error ? rej(new Error(d.error)) : res(d.result)); w.postMessage({ id, mono, sr: buf.sampleRate, opts }, [mono.buffer]); });
       } else { await new Promise(r => setTimeout(r, 10)); r = A.analyze(mono, buf.sampleRate, opts); }
       r.minBpm = opts.minBpm;
       t.a = r; t.status = 'pronto';
@@ -1765,7 +1771,14 @@ function markRow(tr) {
   tr.classList.toggle('sel', !!(lib.sel && lib.sel.id === id));
 }
 function renderLibraryMarks() { $$('#libBody tr.trk').forEach(markRow); }
-const byId = (id) => lib.tracks.find(t => t.id === +id);
+const _byIdMap = new Map();
+const byId = (id) => {
+  const n = +id, c = _byIdMap.get(n);
+  if (c && c.id === n && lib.tracks.includes(c)) return c;
+  const t = lib.tracks.find(x => x.id === n);
+  if (t) _byIdMap.set(n, t); else _byIdMap.delete(n);
+  return t;
+};
 
 // ======================= Scheda Abbina =======================
 const Mashup = {
@@ -3135,7 +3148,7 @@ const Settings = {
     const off = new Set(s.fxOff);
     $$('#fxGrid [data-fx]').forEach(b => b.hidden = off.has(b.dataset.fx));
     $$('#amSwitch option').forEach(o => { if (FX.some(f => f.id === o.value)) o.hidden = off.has(o.value); });
-    if (window.decks && decks.A) for (const d of [decks.A, decks.B]) { d.renderOverview && d.renderOverview(); const cv = $('#wave' + d.id); if (cv) cv._k = null; }
+    if (decks && decks.A) for (const d of [decks.A, decks.B]) { d.renderOverview && d.renderOverview(); const cv = $('#wave' + d.id); if (cv) cv._k = null; }
   },
   fxEnabled(id) { return !this.s || !this.s.fxOff.includes(id); },
   open(sec) { this.prof = null; $('#settings').hidden = false; this.sec = sec || this.sec || 'look'; this.render(); },
@@ -3361,7 +3374,7 @@ function drawZoom(d, cv) {
   const W = cw, H = ch, g = cv._g || (cv._g = cv.getContext('2d'));
   g.clearRect(0, 0, W, H);
   const col = WAVE_PAL[d.id][1];
-  if (!d.buffer) { g.fillStyle = '#3a4152'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Deck ' + d.id + ': vuoto', 12, H / 2 + 4); return; }
+  if (!d.buffer) { g.fillStyle = '#848b9b'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Deck ' + d.id + ': vuoto', 12, H / 2 + 4); return; }
   const p = d.pos, span = zoomSec * d.rate, t0 = p - span / 2, pxPerSec = W / span;
   if (d.a && d.a.wave) {
     // la forma d'onda si disegna una volta sola a pezzi (tile) e poi si sposta: sui PC lenti ridisegnare migliaia
@@ -3407,7 +3420,7 @@ function drawZoom(d, cv) {
       g.fillStyle = 'rgba(255,255,255,.06)'; g.fillRect(x, 0, Math.max(2, x2 - x), H);
       g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(x, 0, 1.5 * devicePixelRatio, H); g.font = `600 ${10 * devicePixelRatio}px -apple-system,system-ui,sans-serif`; g.fillText('Mix', x + 5 * devicePixelRatio, H - 6 * devicePixelRatio);
     }
-  } else { g.fillStyle = '#3a4152'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Analisi in corso…', 12, H / 2 + 4); }
+  } else { g.fillStyle = '#848b9b'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Analisi in corso…', 12, H / 2 + 4); }
   if (d.loop) { g.fillStyle = 'rgba(255,204,77,.18)'; g.fillRect((d.loop.start - t0) * pxPerSec, 0, (d.loop.end - d.loop.start) * pxPerSec, H); }
   const cx = (d.cue - t0) * pxPerSec; g.fillStyle = '#ffcc4d'; g.fillRect(cx - 1, 0, 2, H * 0.3);
   d.hot.forEach((h, i) => { if (h != null) { const x = (h - t0) * pxPerSec; g.fillStyle = HOT_COLORS[i]; g.fillRect(x - 1, 0, 3, H); g.fillText(String(i + 1), x + 4, H - 6); } });
@@ -3682,7 +3695,11 @@ const Usb = {
   detach(quiet) {
     const name = this.dev && this.dev.name; if (!name) return;
     const keep = new Set([decks.A.track, decks.B.track]);
-    lib.tracks = lib.tracks.filter(t => t.usb !== name || keep.has(t));
+    lib.tracks = lib.tracks.filter(t => {
+      if (t.usb !== name || keep.has(t)) return true;
+      if (t.cover) { try { URL.revokeObjectURL(t.cover); } catch (e) { } t.cover = undefined; }
+      return false;
+    });
     Automix.queue = Automix.queue.filter(t => lib.tracks.includes(t)); Automix.renderQueue && Automix.renderQueue();
     this.dev = null; this.tracks = 0; { const n = Playlists.atView(lib.view); if (lib.view === 'usb' || (n && n.dev === name)) setLibView('all'); else renderLibrary(); }
     Playlists.renderSide();
@@ -3974,6 +3991,14 @@ function init() {
   window.addEventListener('beforeunload', (e) => { if (decks.A.playing || decks.B.playing) { e.preventDefault(); e.returnValue = ''; } });
 
   const LE = { waveA: $('#waveA'), waveB: $('#waveB') };
+  const waveSz = { waveA: { w: LE.waveA.clientWidth, h: LE.waveA.clientHeight }, waveB: { w: LE.waveB.clientWidth, h: LE.waveB.clientHeight } };
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver((es) => { for (const e of es) { const id = e.target.id; if (waveSz[id]) { waveSz[id].w = Math.round(e.contentRect.width); waveSz[id].h = Math.round(e.contentRect.height); } } });
+    ro.observe(LE.waveA); ro.observe(LE.waveB);
+  }
+  document.addEventListener('input', (e) => { if (e.target && e.target.type === 'range') rangeFills(); });
+  // aggiorna storico e rientro tempo anche quando la finestra è minimizzata o in background
+  setInterval(() => { try { SetHistory.tick(); TempoHome.tick(); } catch (e) { } }, 500);
   let frame = 0, lastT = 0, lastErr = '';
   // la prossima chiamata si prenota subito: un errore in un disegno non deve fermare per sempre tutta l'interfaccia
   const loop = (t) => {
@@ -3985,17 +4010,18 @@ function init() {
   const draw = () => {
     for (const d of [decks.A, decks.B]) {
       updateDeckLive(d);
-      const cv = LE['wave' + d.id];
+      const id = 'wave' + d.id, cv = LE[id], sz = waveSz[id], cw = sz.w, ch = sz.h;
       // ridisegna la waveform solo se qualcosa è cambiato (posizione, tempo, loop, cue, dimensioni)
-      const key = d.buffer ? `${d.pos.toFixed(4)}|${d.rate}|${zoomSec}|${d.loop ? d.loop.start : ''}|${d.cue}|${d.hot.join()}|${cv.clientWidth}|${cv.clientHeight}|${d.a ? 1 : 0}|${d.track && d.track.bpmMult}|${Automix.on ? 1 : 0}|${Automix.plan ? Automix.plan.m + ':' + Automix.plan.L : ''}` : 'e' + cv.clientWidth;
+      const key = d.buffer ? `${d.pos.toFixed(4)}|${d.rate}|${zoomSec}|${d.loop ? d.loop.start : ''}|${d.cue}|${d.hot.join()}|${cw}|${ch}|${d.a ? 1 : 0}|${d.track && d.track.bpmMult}|${Automix.on ? 1 : 0}|${Automix.plan ? Automix.plan.m + ':' + Automix.plan.L : ''}` : 'e' + cw;
       if (cv._k !== key) { cv._k = key; drawZoom(d, cv); }
     }
     Levels.tick();
-    if (frame % 3 === 0) rangeFills();
-    if (frame % 6 === 0) SegInd.tick();
-    markLiveDeck(); Coach.tick(); SetMemory.tick(); TempoHome.tick(); MixHud.tick(); SetHistory.tick(); Hands.tick();
+    if (frame % 15 === 0) rangeFills();
+    markLiveDeck(); Coach.tick(); SetMemory.tick(); MixHud.tick(); Hands.tick();
   };
+  SegInd.tick();
   document.addEventListener('click', () => requestAnimationFrame(() => SegInd.tick()));
+  window.addEventListener('resize', () => requestAnimationFrame(() => SegInd.tick()));
   requestAnimationFrame(loop);
   window.__dj = { Phones, Votes, VoteUI, SetPath, Levels, MasterWave, SongFx, FxPop, Analyzer, Parts, withParts, Rec, get outBus() { return outBus; }, Hands, Cover, Hold, Guard, CutWatch, Usb, RekordboxPdb, SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Stems, VoiceDB, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
 }
@@ -4013,7 +4039,7 @@ function markLiveDeck() {
   document.body.classList.toggle('has-live', !!d);
 }
 function selectTrack(t) { lib.sel = t; renderLibraryMarks(); Mashup.show(t); Info.render(t); }
-function showTab(name) { name = { info: 'mashup', midi: 'connect' }[name] || name; if (Tidy.midi) Tidy.midi.hidden = name !== 'connect'; $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.tabbody').forEach(b => b.hidden = b.id !== 'tab-' + name); if (name === 'mashup') { Mashup.render(); Info.render(lib.sel || Mashup.shown); } }
+function showTab(name) { name = { info: 'mashup', midi: 'connect' }[name] || name; if (Tidy.midi) Tidy.midi.hidden = name !== 'connect'; $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === name)); $$('.tabbody').forEach(b => b.hidden = b.id !== 'tab-' + name); if (name === 'mashup') { Mashup.render(); Info.render(lib.sel || Mashup.shown); } requestAnimationFrame(() => SegInd.tick()); }
 
 /*__MIDI__*/
 init();

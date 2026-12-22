@@ -73,7 +73,6 @@ const Keylock = {
   },
   set(on, quiet) {
     if (!this.ok || this.on === on) return;
-    if (LiveMash.on || LiveMash.busy) { toast('Prima ferma LiveMash: la voce è già intonata per questa velocità'); return; }
     this.on = on; try { localStorage.mmKeylock = on ? '1' : '0'; } catch (e) { }
     this.btn.classList.toggle('on', on); this.btn.setAttribute('aria-pressed', on);
     for (const d of [decks.A, decks.B]) { if (on) this.attach(d); else this.detach(d); updateDeckUI(d); }

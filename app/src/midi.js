@@ -8,7 +8,7 @@ const MIDI_ACTIONS = [
   ['touch', 'Piatto: tocco (scratch)'], ['fxsel', 'Rotella: scegli effetto'], ['fxon', 'Effetto on/off'], ['fxamt', 'Quantità effetto'],
   ['rollsel', 'Rotella: scegli roll'], ['roll', 'Roll (tieni premuto)'], ['loopoff', 'Esci dal loop'], ['brake', 'Stop vinile (tasto o manopola)'], ['bpmback', 'BPM originale piano piano']
 ];
-const MIDI_GLOBAL = [['xf', 'Crossfader'], ['automix', 'Avvia/ferma Automix'], ['mixnow', 'Mixa ora'], ['fxswitch', 'Switch con effetto'], ['livemash', 'Mashup live']];
+const MIDI_GLOBAL = [['xf', 'Crossfader'], ['automix', 'Avvia/ferma Automix'], ['mixnow', 'Mixa ora'], ['fxswitch', 'Switch con effetto']];
 // comandi che portano un valore assoluto (manopole e cursori)
 const MIDI_ABS = new Set(['fader', 'trim', 'hi', 'mid', 'low', 'filter', 'rate', 'xf', 'fxamt', 'brake']);
 const MIDI_PICK = { fader: 'Volume', trim: 'Gain', hi: 'Alti', mid: 'Medi', low: 'Bassi', filter: 'Filtro', rate: 'Pitch', xf: 'Crossfader' };
@@ -111,7 +111,6 @@ const Midi = {
       case 'pfl': return typeof Phones !== 'undefined' && Phones.cue[d.id];
       case 'hot1': case 'hot2': case 'hot3': case 'hot4': return d.hot[+a.slice(3) - 1] != null;
       case 'automix': return !!Automix.on;
-      case 'livemash': return !!LiveMash.on;
     }
     return null;
   },
@@ -203,7 +202,6 @@ const Midi = {
       case 'loopoff': if (v > 0) Hands.loopOff(d); break;
       case 'bpmback': if (v > 0) Hands.bpmBack(d); break;
       case 'brake': Hands.brakeStep(d); break;
-      case 'livemash': if (v > 0) LiveMash.toggle(); break;
     }
   },
   // Secondo byte (14 bit) di un controllo senza preset o imparato: numero = primo byte + 32. Vale solo se arriva sempre

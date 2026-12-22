@@ -10,7 +10,7 @@ trap '"${RUN[@]}" "$BIN/pg_ctl" -D "$D/db" -m immediate stop >/dev/null 2>&1 || 
 "${RUN[@]}" "$BIN/pg_ctl" -D "$D/db" -o "-c listen_addresses='' -k $D" -l "$D/log" -w start >/dev/null
 q() { psql -h "$D" -U postgres -qAt -v ON_ERROR_STOP=1 "$@"; }
 q <<'SQL'
-create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key);
+create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users(id uuid primary key);
 create schema cron; create table cron.job(jobname text primary key, schedule text, command text);
 create function cron.schedule(n text, s text, c text) returns int language sql as $$ insert into cron.job values(n,s,c) on conflict(jobname) do update set schedule=s,command=c; select 1 $$;
 SQL

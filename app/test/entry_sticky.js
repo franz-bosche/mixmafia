@@ -13,6 +13,8 @@ let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log(c ? 'ok  ' : '
   const at = (x) => Math.abs(x.fermoA - x.entra) < 0.1; let x = await g();
   ok('auto: entra prima del drop, deck fermo sul punto di ingresso', x.entra < x.drop && at(x), x);
   for (const [k, f] of [['intro', x => x.entra <= x.primo + 1], ['drop', x => x.entra === x.drop], ['intro', x => x.entra <= x.primo + 1]]) { await p.click(`[data-ent="${k}"]`); await sleep(250); x = await g(); ok(k + ': il deck si sposta sul punto di ingresso', f(x) && at(x) && x.on === k, x); }
+  // il conto alla rovescia cambia ogni secondo: il tasto deve restare lo stesso, altrimenti un clic lento si perde
+  ok('i tasti Ingresso non vengono rifatti ogni secondo', await p.evaluate(async () => { const b = document.querySelector('[data-ent="drop"]'), c = document.querySelector('#amState .am-left').textContent; await new Promise(r => setTimeout(r, 2500)); return b.isConnected && document.querySelector('#amState .am-left').textContent !== c; }));
   const cur = await p.evaluate(() => { const O = __dj.Automix.lead; return O.beatOf(O.pos); });
   await p.evaluate(() => __dj.Automix.mixNow()); x = await g(); ok('Mixa ora: entro 8 battute', x.m - cur < 40 && x.m > cur, { ora: cur, m: x.m });
   await p.waitForFunction(() => __dj.Automix.trans && __dj.ctx.currentTime > __dj.Automix.trans.tStart + 0.3, { timeout: 40000 });

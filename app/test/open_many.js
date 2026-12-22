@@ -17,9 +17,9 @@ const N = +process.argv[2] || 300, HTML = fs.readFileSync(path.join(__dirname, '
   }, N);
   await p.close(); p = await cx.newPage(); p.on('pageerror', e => errs.push(e.message)); await p.goto(URL, { waitUntil: 'commit' });
   const at = async (f) => { await p.waitForFunction(f, N, { timeout: 50000, polling: 30 }); return p.evaluate(() => Math.round(performance.now())); };
-  const rows = await at((n) => document.querySelectorAll('#libBody tr').length === n), all = await at(() => __dj.lib.tracks.every(t => t.a));
+  const rows = await at((n) => __dj.lib.tracks.length === n && document.querySelectorAll('#libBody tr.trk').length >= Math.min(n, 20)), all = await at(() => __dj.lib.tracks.every(t => t.a));
   await p.waitForTimeout(700);
-  const bad = await p.evaluate(() => [...document.querySelectorAll('#libBody tr')].filter((tr, i) => !tr.textContent.includes('Brano ' + i) || !tr.textContent.includes((100 + i % 40).toFixed(1)) || tr.querySelector('.status')).length);
+  const bad = await p.evaluate(() => [...document.querySelectorAll('#libBody tr.trk')].filter((tr, i) => !tr.textContent.includes('Brano ' + i) || !tr.textContent.includes((100 + i % 40).toFixed(1)) || tr.querySelector('.status')).length);
   const ok = !bad && !errs.length && all < N * 15 + 2500;
   console.log(ok ? 'OK' : 'FAIL', { brani: N, righeMs: rows, analisiMs: all, righeSbagliate: bad, errs }); await b.close(); srv.close(); process.exit(ok ? 0 : 1);
 })();

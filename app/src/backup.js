@@ -66,7 +66,7 @@ const Backup = {
     if (k === '__history') return this.clean(arr(v)).filter((s) => s && s.id && Array.isArray(s.items)).map((s) => Object.assign(s, { start: +s.start || 0, end: +s.end || 0, rec: Array.isArray(s.rec) ? s.rec : [] }));
     if (k === '__playlists') {
       const node = (p) => p && Number.isInteger(p.id) && typeof p.name === 'string', c = this.clean(v); if (!arr(c && c.list).every(node) || !arr(c.folders || []).every(node)) throw new Error('playlist non valide');
-      for (const p of c.list) p.keys = (Array.isArray(p.keys) ? p.keys : []).filter((x) => typeof x === 'string'); return c;
+      for (const p of c.list) p.keys = (Array.isArray(p.keys) ? p.keys : []).filter((x) => typeof x === 'string'), p.smart && (p.smart = Smart.valid(p.smart)); return c;
     }
     return this.clean(v);
   },

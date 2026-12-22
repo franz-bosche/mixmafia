@@ -11,7 +11,7 @@ const N = +process.argv[2] || 300, HTML = fs.readFileSync(path.join(__dirname, '
     for (let i = 0; i < N; i++) {
       const f = new File([au], `Artista ${i} - Brano ${i}.mp3`, { type: 'audio/mpeg', lastModified: 1e12 + i }), k = f.name + '|' + f.size + '|' + f.lastModified;
       tx.objectStore('files').put({ file: f, added: i, dirs: [] }, k);
-      tx.objectStore('ana').put({ version: 7, minBpm: 80, bpm: 100 + i % 40, beatLen: .5, nBeats: 400, firstBeat: 0, duration: 200, barOffset: 0, phraseOffset: 0, introEnd: 32, outroStart: 360, mixIn: 0, lastSoundBeat: 399, firstSoundBeat: 0, energy: 5, key: { camelotNum: 1 + i % 12, camelotLetter: 'A', name: 'x' }, phrases: [], beatTimes: null, wave: { fps: 150, low: w(), mid: w(), high: w() } }, k);
+      tx.objectStore('ana').put({ version: 8, minBpm: 80, bpm: 100 + i % 40, beatLen: .5, nBeats: 400, firstBeat: 0, duration: 200, barOffset: 0, phraseOffset: 0, introEnd: 32, outroStart: 360, mixIn: 0, lastSoundBeat: 399, firstSoundBeat: 0, energy: 5, key: { camelotNum: 1 + i % 12, camelotLetter: 'A', name: 'x' }, phrases: [], beatTimes: null, wave: { fps: 150, low: w(), mid: w(), high: w() } }, k);
     }
     await new Promise((r, j) => { tx.oncomplete = r; tx.onerror = () => j(tx.error); });
   }, N);

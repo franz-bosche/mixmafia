@@ -721,7 +721,7 @@ async function prepTrack(t) {
   const meta = await DB.get('meta', t.key);
   if (meta) { t.bpmMult = meta.bpmMult || 1; t.hot = meta.hot || null; t.cue = meta.cue != null ? meta.cue : null; t.grid = meta.grid || null; }
   const cached = await DB.get('ana', t.key);
-  if (cached && cached.version === 7 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); Playlists.analyzed(t); }
+  if (cached && cached.version === 8 && (cached.minBpm || 80) === +$('#bpmRange').value) { t.a = cached; t.status = 'pronto'; renderRow(t); Playlists.analyzed(t); }
   else Analyzer.enqueue(t);
 }
 async function wake(list) { for (const t of list) if (t.lazy) await prepTrack(t); }
@@ -1796,7 +1796,18 @@ const Automix = {
     const bar0 = b.barOffset, to = Math.min(b.nBeats - 17, b.nBeats * 0.6), solid = (k) => mean(k, k + 4) >= hi * 0.4 && mean(k, k + 8) >= hi * 0.5 && mean(k, k + 16) >= hi * 0.5;
     // brano che parte già con i bassi: il drop è dove finisce l'intro secondo le parti, se c'è un'intro
     const first = bar0 + Math.max(0, Math.round((b.firstSoundBeat - bar0) / 4)) * 4;
-    if (solid(first)) { const x = (b.sec || []).find(x => x.beat >= first + 8 && x.beat <= first + 64); return (b._drop = x && ['intro', 'silenzio', 'strumentale'].includes(x.from) && !['intro', 'silenzio'].includes(x.to) ? x.beat : first); }
+    if (solid(first)) {
+      const x = (b.sec || []).find(x => x.beat >= first + 8 && x.beat <= first + 64);
+      if (x && ['intro', 'silenzio', 'strumentale'].includes(x.from) && !['intro', 'silenzio'].includes(x.to)) return (b._drop = x.beat);
+      // altrimenti il rientro di basso più netto attorno al primo blocco pieno ("Para com a mão": beat 37, "Victory Lap": 41), entro 96 beat
+      let best = base, bestS = -1;
+      for (let k = bar0 + Math.ceil((Math.max(b.mixIn + 4, base - 32) - bar0) / 4) * 4; k <= Math.min(b.nBeats - 9, base + 32, first + 96); k += 4) {
+        const aft = mean(k, k + 8), bef = mean(k - 4, k); if (aft < hi * 0.75 || bef > aft * 0.6) continue;
+        const q = (aft - bef) / hi - Math.abs(k - base) / 96 + (((k - b.phraseOffset) % 16 + 16) % 16 === 0 ? 0.15 : 0) + ((b.sec || []).some(x => x.beat === k) ? 0.2 : 0);
+        if (q > bestS) { bestS = q; best = k; }
+      }
+      return (b._drop = best <= first + 96 ? best : first);
+    }
     for (let k = bar0; k <= to; k += 4) if (k > b.mixIn && solid(k) && mean(k - 8, k) <= mean(k, k + 8) * 0.55) return (b._drop = mean(k + 4, k + 8) > mean(k, k + 4) * 1.7 ? k + 4 : k); // la battuta prima è solo la rullata
     // i bassi salgono piano, senza un ingresso netto: fine dell'intro secondo le parti, altrimenti il primo blocco pieno
     const x = (b.sec || []).find(x => x.from === 'intro' && x.to !== 'intro' && x.beat <= to); return (b._drop = x ? x.beat : base);
@@ -2138,7 +2149,7 @@ const Automix = {
       const cap = Math.max(curBeat + R + 4, Math.min(a.nBeats * 0.8, a.lastSoundBeat - Math.max(32, room)));
       minStart = Math.max(minStart, Math.min(floor, cap));
     }
-    let m, where;
+    let m, where, last = Infinity;
     if (mode === 'now') {
       m = a.barOffset + Math.ceil((curBeat + R + 1.5 - a.barOffset) / 4) * 4; where = 'subito';
       // "Mixa ora": se entro 4 battute c'è un punto migliore (cambio di parte, fine frase, chi canta che si ferma) si aspetta quello
@@ -2161,7 +2172,7 @@ const Automix = {
         if (pr.rel >= 0.7 && (q.rel <= pr.rel * 0.78 || ((pr.lowRel ?? pr.low) >= 0.7 && (q.lowRel ?? q.low) <= (pr.lowRel ?? pr.low) * 0.6))) { chorusEnd = q.beat; break; }
       }
       // set veloce: drop, ritornello, poi via mentre parte la strofa dopo. Mai oltre la fine del secondo ritornello né oltre 1'40" da quando è entrato
-      let last = minStart + 160;
+      last = minStart + 160;
       if (pace === 'fast') { const from = O._amFrom != null ? O._amFrom : 0, ch = (a.sec || []).filter(x => x.from === 'ritornello' && x.to !== 'ritornello' && x.beat > from + 16); last = Math.max(minStart, Math.min(from + Math.ceil(100 / a.beatLen), ch[1] ? ch[1].beat : Infinity)); }
       const part = mode === 'smart' || mode === 'chorus' ? this.partExit(a, minStart, Math.min(endBeat - room, last), mode === 'chorus') : null;
       if (part) { m = part.m; where = part.where; }
@@ -2170,7 +2181,10 @@ const Automix = {
         if (br.length) cands.push({ m: br[0].start, where: 'break senza bassi' });
         if (chorusEnd != null) cands.push({ m: chorusEnd, where: 'fine del ritornello' });
         const c = cands.sort((x, y) => x.m - y.m)[0];
-        if (c) { m = c.m; where = c.where; } else mode = 'break';
+        // set veloce: un break lontano non si aspetta ("Ain't Going" restava in onda fino in fondo), si esce alla prima fine frase
+        if (c && !(pace === 'fast' && c.m > minStart + 48 && nextPhrase + room <= endBeat)) { m = c.m; where = c.where; }
+        else if (c) { m = nextPhrase; where = 'fine frase'; }
+        else mode = 'break';
       } else if (mode === 'chorus') {
         if (chorusEnd != null) { m = chorusEnd; where = 'fine del ritornello'; } else mode = 'break';
       }
@@ -2188,7 +2202,7 @@ const Automix = {
       // set veloce: senza un cambio di parte adatto si esce comunque a fine frase entro lo stesso limite
       if (pace === 'fast') {
         const capB = Math.max(last, ceil16(minStart));
-        if (m > capB && ceil16(minStart) <= capB) { const p = this.partExit(a, minStart, capB); m = p ? p.m : Math.max(ceil16(minStart), floor16(capB)); where = (p ? p.where : 'fine frase') + ' · set veloce'; }
+        if (m > capB && ceil16(minStart) <= capB) { const p = this.partExit(a, minStart, capB); m = p ? p.m : Math.max(ceil16(minStart), Math.min(nextPhrase, floor16(capB))); where = (p ? p.where : 'fine frase') + ' · set veloce'; }
       }
     }
     // con le voci già separate si aspetta (o si anticipa) una frase di 8 beat se così non si taglia chi canta: conta che la voce
@@ -2196,7 +2210,7 @@ const Automix = {
     if (mode !== 'now' && Stems.ready(O)) {
       const onPart = (a.sec || []).some(x => x.beat === m);
       const sung = (x, y) => Stems.voiceIn(O, O.posOfBeat(x), O.posOfBeat(y)) || 0, cost = (k) => Math.min(sung(k - 1, k), sung(k, k + 1)) * 0.6 + sung(k, k + room) - 0.15 * sung(k - 8, k) + Math.abs(k - m) / 80 + (onPart && k !== m && !a.sec.some(x => x.beat === k) ? 0.2 : 0);
-      let best = m, bc = cost(m) - 0.05; for (const dk of [-16, -8, 8, 16, 24, 32]) { const k = m + dk; if (k < minStart || k + room > endBeat || k < curBeat + R + 4) continue; const c = cost(k); if (c < bc) { bc = c; best = k; } }
+      let best = m, bc = cost(m) - 0.05; for (const dk of [-16, -8, 8, 16, 24, 32]) { const k = m + dk; if (k < minStart || k > Math.max(m, last) || k + room > endBeat || k < curBeat + R + 4) continue; const c = cost(k); if (c < bc) { bc = c; best = k; } }
       if (best !== m) { m = best; where = 'fine della strofa cantata'; }
     }
     const oBreak = a.lowBeats ? a.lowBeats[Math.min(a.nBeats - 1, m)] < 120 : false;

@@ -22,6 +22,24 @@ $('#switch').onclick = (e) => { e.preventDefault(); signup = !signup; authMode()
 document.querySelectorAll('.auth-tabs [data-mode]').forEach((b) => { b.onclick = () => { signup = b.dataset.mode === 'signup'; authMode(); }; });
 const redirectTo = location.origin + '/account' + (next ? '?next=' + encodeURIComponent(next) : '');
 
+// gli errori di Supabase arrivano in inglese: qui si dice cosa fare
+const AUTH_ERR = {
+  invalid_credentials: 'Email o password non corretti.',
+  email_not_confirmed: 'Devi ancora confermare l\'email: apri il link che ti abbiamo mandato (guarda anche nello spam).',
+  user_already_exists: 'Con questa email c\'è già un account. Accedi, oppure premi "Password dimenticata?".',
+  email_exists: 'Con questa email c\'è già un account. Accedi, oppure premi "Password dimenticata?".',
+  weak_password: 'Password troppo facile da indovinare. Provane una più lunga, con lettere e numeri.',
+  email_address_invalid: 'Questa email non sembra giusta. Ricontrollala.',
+  over_email_send_rate_limit: 'Ti abbiamo già scritto da poco. Aspetta qualche minuto e riprova.',
+  over_request_rate_limit: 'Troppi tentativi. Aspetta qualche minuto e riprova.',
+};
+function authErr(e) {
+  if (Object.hasOwn(AUTH_ERR, e.code || '')) return AUTH_ERR[e.code];
+  if (/invalid login/i.test(e.message)) return AUTH_ERR.invalid_credentials;
+  if (e.status === 429) return AUTH_ERR.over_request_rate_limit;
+  console.warn(e);
+  return e.name === 'AuthRetryableFetchError' && !e.status ? 'Non riesco a collegarmi. Controlla la connessione e riprova.' : 'Non riesco a farti entrare adesso. Riprova tra poco.';
+}
 $('#authForm').onsubmit = async (e) => {
   e.preventDefault();
   const email = $('#email').value.trim(), password = $('#pw').value;
@@ -37,14 +55,14 @@ $('#authForm').onsubmit = async (e) => {
     }
     await show();
   } catch (err) {
-    msg($('#authMsg'), /invalid login/i.test(err.message) ? 'Email o password non corretti.' : err.message, true);
+    msg($('#authMsg'), authErr(err), true);
   } finally { $('#authBtn').disabled = false; }
 };
 $('#google').onclick = async () => {
   const b = $('#google'); b.disabled = true;
   const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } }).catch((e) => ({ error: e }));
   if (error) b.disabled = false;
-  if (error) msg($('#authMsg'), /provider is not enabled|Unsupported provider/i.test(error.message) ? 'L\'accesso con Google sarà attivo a breve. Per ora usa l\'email.' : error.message, true);
+  if (error) msg($('#authMsg'), /provider is not enabled|Unsupported provider/i.test(error.message) ? 'L\'accesso con Google sarà attivo a breve. Per ora usa l\'email.' : authErr(error), true);
 };
 $('#forgot').onclick = async (e) => {
   e.preventDefault();

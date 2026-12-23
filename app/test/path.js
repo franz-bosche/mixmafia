@@ -3,7 +3,7 @@
 const puppeteer = require('puppeteer-core'); const path = require('path'); const fs = require('fs'); const sleep = ms => new Promise(r => setTimeout(r, ms));
 const DIR = process.argv[2] || '/tmp/sim', SHOT = process.argv[3]; let bad = 0; const ok = (c, m, x) => { if (!c) bad++; console.log(c ? 'ok  ' : 'NO  ', m, x === undefined ? '' : JSON.stringify(x)); };
 (async () => {
-  const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', userDataDir: '/tmp/mmpt' + Date.now(), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+  const b = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', userDataDir: require('path').join(require('os').tmpdir(), 'mmpt' + Date.now()), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
   const p = await b.newPage(); await p.setViewport({ width: 1440, height: 1000, deviceScaleFactor: SHOT ? 2 : 1 }); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.evaluateOnNewDocument(() => { window.__lt = []; new PerformanceObserver(l => { for (const e of l.getEntries()) __lt.push(Math.round(e.duration)); }).observe({ entryTypes: ['longtask'] }); });
   await p.goto('file://' + path.resolve(__dirname, '../dist/index.html'));

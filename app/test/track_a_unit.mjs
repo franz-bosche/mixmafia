@@ -329,6 +329,9 @@ await test('Backup.okLs valida mmSettings e rifiuta valori malevoli/lunghi', () 
   ctx._SettingsDef = { accent: '#7c5cff', flag: true, n: 3, arr: [] };
   assert.equal(typeof Backup.okLs, 'function');
   assert.equal(Backup.okLs('mmSettings', 'not-json'), null);
+  // il lucchetto della tonalità è salvato come lettere dei deck, non come JSON
+  for (const v of ['', 'A', 'B', 'AB']) assert.equal(Backup.okLs('mmKeylock', v), v);
+  for (const v of ['C', '<b>', null, 3]) assert.equal(Backup.okLs('mmKeylock', v), null);
 });
 
 await test('Backup.lines rifiuta una riga sola oltre il limite', async () => {
@@ -396,6 +399,7 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
         setWindowOpenHandler: (fn) => { this._openHandler = fn; },
         getURL: () => appUrl,
         send: () => {},
+        isCurrentlyAudible: () => false,
       };
       mainWindowInstance = this;
     }
@@ -412,6 +416,7 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
       isPackaged: false,
       commandLine: { appendSwitch() {} },
       whenReady: () => readyPromise,
+      requestSingleInstanceLock: () => true,
       on() {},
       quit() {},
     },
@@ -423,6 +428,7 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
       },
     },
     shell: { openExternal: (u) => openedExternal.push(u) },
+    powerSaveBlocker: { start: () => 1, stop() {} },
     ipcMain: { handle: (ch, fn) => ipcHandlers.set(ch, fn) },
     dialog: {
       showOpenDialog: async () => (pickedDir ? { canceled: false, filePaths: [pickedDir] } : { canceled: true, filePaths: [] }),
@@ -455,6 +461,7 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
     let prevented = false;
     willNav({ preventDefault() { prevented = true; } }, 'https://evil.example');
     assert.equal(prevented, true, 'navigazione esterna non bloccata');
+    // un file lasciato cadere sulla finestra non prende il posto dell'app; ricaricare la pagina si può
     prevented = false;
     willNav({ preventDefault() { prevented = true; } }, 'file:///app/other.html');
     assert.equal(prevented, true, 'un altro file del computer non prende il posto dell\'app');

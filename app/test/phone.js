@@ -45,7 +45,7 @@ const ok = (c, m) => { console.log(c ? 'ok ' : 'NO ', m); if (!c) bad.push(m); }
         for (const box of document.querySelectorAll('.deck,.mixer')) { const q = R(box); if (q.bottom > innerHeight || q.right > innerWidth) out.push(box.id + ' fuori schermo'); for (const e of box.querySelectorAll('button,.knob,.disc,.top,.overview,.fd,.xfade')) if (vis(e)) { const r = R(e); if (r.right > q.right + 1 || r.left < q.left - 1 || r.bottom > q.bottom + 1 || r.top < q.top - 1) out.push((box.id || 'mixer') + ' > ' + e.className); } }
         for (const d of document.querySelectorAll('.deck')) {
           const t = R(d.querySelector('.transport')); for (const e of d.querySelectorAll('.disc,.overview')) if (R(e).bottom > t.top + 1) out.push(d.id + ' ' + e.className + ' sotto i tasti');
-          const k = R(d.querySelector('.kl')), m = R(d.querySelector('.v.time')), g = R(d.querySelector('.v.bpm')); if (k.right - 4 > m.left + 1 || g.right > k.left + 5) out.push(d.id + ' numeri sovrapposti');
+          const k = R(d.querySelector('.kl')), m = R(d.querySelector('.v.time')), g = R(d.querySelector('.v.bpm')); if (k.right - 4 > m.left - 2 || g.right > k.left + 5) out.push(d.id + ' numeri sovrapposti');
           for (const e of d.querySelectorAll('.transport button,.ph-pg>button,.pad,.chipbtn')) if (vis(e) && (R(e).height < 40 || R(e).width < 34)) out.push('piccolo: ' + e.className + ' ' + Math.round(R(e).width) + 'x' + Math.round(R(e).height));
         } return out;
       }); ok(!o.length, `${w}x${h} ${pg} ${o.join(', ')}`);

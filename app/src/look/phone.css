@@ -91,7 +91,7 @@ html.phone{--wv:72px;--rail:52px;--gap:6px;--disc:clamp(46px,calc(100dvh - 258px
 /* telefoni corti: il posto va ai tasti che si toccano */
 @media (max-width:819px){.phone body .console{grid-template-columns:minmax(0,1fr) 180px minmax(0,1fr)}.phone .ph-pg .hot{gap:4px}}
 @media (max-width:759px){.phone body .console{grid-template-columns:minmax(0,1fr) 168px minmax(0,1fr)}.phone .ph-pg .pitchv{display:none}}
-@media (max-width:719px){html.phone{--rail:46px;--disc:clamp(46px,calc(100dvh - 292px),92px)}.phone .deck .transport .hpb,.phone .ph-pg .jumps,.phone .deck .kl .l{display:none!important}.phone .transport .cl{gap:5px}}
+@media (max-width:719px){html.phone{--rail:46px;--disc:clamp(46px,calc(100dvh - 292px),74px)}.phone .deck .transport .hpb,.phone .ph-pg .jumps,.phone .deck .kl .l{display:none!important}.phone .transport .cl{gap:5px}}
 
 /* libreria */
 .phone body .bottom{grid-row:2;grid-template-columns:minmax(0,1fr);gap:var(--gap)}

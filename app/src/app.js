@@ -109,7 +109,7 @@ async function readTags(file) {
 let ctx = null, master = null, limiter = null, outBus = null;
 function audio() {
   if (ctx) return ctx;
-  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+  ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: Phone.on ? 'balanced' : 'interactive' });
   limiter = ctx.createDynamicsCompressor();
   limiter.threshold.value = -2; limiter.knee.value = 0; limiter.ratio.value = 20; limiter.attack.value = 0.002; limiter.release.value = 0.12;
   master = ctx.createGain(); master.gain.value = Math.pow(+$('#master').value, 2) * 1.1;
@@ -473,9 +473,10 @@ class Deck {
     if (!old) Automix.analyzed(this); else if (moved) Automix.replan();
   }
   // voce e parti del brano: si preparano poco dopo il caricamento, oppure appena finisce l'analisi se il brano non era ancora pronto
+  // (sul telefono la voce no, solo se serve: 12 MB da scaricare e tanta memoria)
   prep() {
     const t = this.track, buf = this.buffer, token = this.loadToken; if (!PLAN.has('automix') || !t || !buf) return;
-    setTimeout(() => { if (token === this.loadToken && t.a) Parts.prepare(t, buf).then(() => token === this.loadToken && Stems.prepare(this)); }, 600);
+    setTimeout(() => { if (token === this.loadToken && t.a) Parts.prepare(t, buf).then(() => token === this.loadToken && !Phone.on && Stems.prepare(this)); }, 600);
   }
   // ---- caricamento ----
   async load(t, opts = {}) {
@@ -2129,7 +2130,7 @@ const Automix = {
   async start(nextTrack) {
     if (this.on || !requirePro('automix')) return;
     resumeAudio();
-    Stems.init();
+    if (!Phone.on) Stems.init();
     const A_ = decks.A, B_ = decks.B;
     let lead = null, next = null;
     if (A_.playing || B_.playing) {
@@ -2908,7 +2909,7 @@ function setMult(d, f) {
 }
 function updateDeckUI(d) {
   const el = d.el, t = d.track;
-  { const ti = el.querySelector('.title'), ar = el.querySelector('.artist'), tt = t ? t.title : '—', at = t ? (t.artist || t.name) : 'Trascina un brano qui';
+  { const ti = el.querySelector('.title'), ar = el.querySelector('.artist'), tt = t ? t.title : Phone.on ? 'Scegli un brano' : '—', at = t ? (t.artist || t.name) : Phone.on ? 'Tocca il disco' : 'Trascina un brano qui';
     if (ti.textContent !== tt) { ti.textContent = tt; if (t) { ti.classList.remove('swap'); ar.classList.remove('swap'); void ti.offsetWidth; ti.classList.add('swap'); ar.classList.add('swap'); } }
     if (ar.textContent !== at) ar.textContent = at; }
   const on = d.playing && !Hold.on;
@@ -3429,7 +3430,7 @@ function drawZoom(d, cv) {
   const W = cw, H = ch, g = cv._g || (cv._g = cv.getContext('2d'));
   g.clearRect(0, 0, W, H);
   const col = WAVE_PAL[d.id][1];
-  if (!d.buffer) { g.fillStyle = '#848b9b'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Deck ' + d.id + ': vuoto', 12, H / 2 + 4); return; }
+  if (!d.buffer) { if (Phone.on) return; g.fillStyle = '#848b9b'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Deck ' + d.id + ': vuoto', 12, H / 2 + 4); return; }
   const p = d.pos, span = zoomSec * d.rate, t0 = p - span / 2, pxPerSec = W / span;
   if (d.a && d.a.wave) {
     // la forma d'onda si disegna una volta sola a pezzi (tile) e poi si sposta: sui PC lenti ridisegnare migliaia
@@ -4039,7 +4040,7 @@ function init() {
   Settings.init(); SetHistory.bind(); Usb.init(); Phones.init();
   { const q = $('#quantize'), setQ = (on) => { q.checked = on; q.classList.toggle('on', on); q.setAttribute('aria-pressed', on); localStorage.setItem('mmQuantize', on ? '1' : '0'); }; setQ(localStorage.getItem('mmQuantize') !== '0'); q.onclick = () => setQ(!q.checked); }
   $('#coachBtn').classList.toggle('on', Coach.on); $('#coachBtn').onclick = () => Coach.toggle();
-  Tidy.init();
+  Tidy.init(); setTimeout(() => Phone.init()); // dopo Tidy.tabs
   document.addEventListener('keydown', (e) => {
     if (e.target.matches('input[type=search],input[type=text],input:not([type]),select,textarea')) return;
     if (e.code === 'Space' && e.target.matches('button')) e.target.blur();
@@ -4094,7 +4095,7 @@ function init() {
   };
   document.addEventListener('click', () => requestAnimationFrame(() => SegInd.tick()));
   requestAnimationFrame(loop);
-  window.__dj = { Awake, Smart, Same, Phones, Votes, VoteUI, SetPath, Levels, MasterWave, SongFx, FxPop, Analyzer, Parts, withParts, Rec, get outBus() { return outBus; }, Hands, Cover, Hold, Guard, CutWatch, Usb, RekordboxPdb, SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Stems, VoiceDB, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
+  window.__dj = { Phone, Awake, Smart, Same, Phones, Votes, VoteUI, SetPath, Levels, MasterWave, SongFx, FxPop, Analyzer, Parts, withParts, Rec, get outBus() { return outBus; }, Hands, Cover, Hold, Guard, CutWatch, Usb, RekordboxPdb, SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Stems, VoiceDB, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
 }
 let focusDeck = null;
 function setFocusDeck(d) { focusDeck = d; for (const x of [decks.A, decks.B]) x.el.classList.toggle('focus', x === d); }

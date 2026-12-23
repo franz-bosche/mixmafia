@@ -1,0 +1,168 @@
+
+/* ---------- telefono in orizzontale (phone.js). Tutto sotto html.phone: sul computer non vale nessuna di queste regole ---------- */
+html.phone{--wv:72px;--mb:46px;--gap:6px;--sx:max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));--sb:max(var(--gap),calc(env(safe-area-inset-bottom) - 8px));touch-action:manipulation;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;-webkit-touch-callout:none}
+.phone body{user-select:none;-webkit-user-select:none;overscroll-behavior:none;position:fixed;inset:0;padding:0 var(--sx);container-type:inline-size}/* lo spazio vero è quello tra le tacche: le misure più sotto (@container) guardano quello */
+.phone body::after{display:none}
+.phone .app{height:100dvh;gap:var(--gap);position:relative;padding:var(--gap) var(--gap) var(--sb);grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}/* margini uguali ai lati: con la tacca da una parte sola i deck restano al centro */
+.phone .app>*{grid-column:1}
+.phone .deck,.phone .mixer,.phone .panel,.phone .side,.phone .waves{border-radius:12px;box-shadow:none}
+.phone button{touch-action:manipulation}.phone .toast{top:max(8px,env(safe-area-inset-top));bottom:auto;width:max-content;max-width:80vw;font-size:14px}/* in alto: in basso c'è il crossfader */
+.phone body>[data-install],.phone .wavezoom,.phone .mwave,.phone .app>header{display:none!important}
+@media (max-height:349px){html.phone{--wv:48px}}
+@media (min-height:350px) and (max-height:379px){html.phone{--wv:60px}}
+
+/* riga in alto: menu a sinistra, deck o libreria a destra, onde in mezzo. Il menu aperto scorre sopra, sotto non si sposta niente */
+#phMenu,#phSwap,#phNav,#phVeil{grid-area:auto}
+#phMenu,#phSwap{position:absolute;top:var(--gap);z-index:3;width:var(--mb);height:var(--wv);padding:0;display:grid;place-items:center;border:0;background:#15171d;color:#fff}
+#phMenu{left:var(--gap);border-radius:12px 0 0 12px;box-shadow:1px 0 0 var(--line)}#phSwap{right:var(--gap);border-radius:0 12px 12px 0;box-shadow:-1px 0 0 var(--line)}
+.phone:not([data-ph=mix]) :is(#phMenu,#phSwap){height:44px}
+#phMenu svg,#phShut svg,#phSwap svg{width:25px;height:25px}:is(#phMenu,#phShut) svg{stroke-width:2.2}:is(#phMenu,#phSwap):active svg{transform:scale(.84)}#phSwap svg{transition:transform .3s cubic-bezier(.34,1.45,.5,1)}
+#phMenu>i,#phShut>i{display:none}.ph-am #phMenu>i,.ph-rec #phMenu>i{position:absolute;right:8px;top:8px;width:8px;height:8px;border-radius:50%;background:var(--ok);display:block}.ph-rec #phMenu>i{background:#ff2d4d}
+#phVeil{position:fixed;inset:0;z-index:40;background:rgba(5,6,9,.66);opacity:0;pointer-events:none;transition:opacity .22s}.ph-open #phVeil{opacity:1;pointer-events:auto}
+#phNav{position:absolute;left:calc(0px - var(--sx));top:0;bottom:0;z-index:41;box-sizing:border-box;width:calc(var(--sx) + 334px);padding:var(--gap) 12px var(--sb) calc(var(--sx) + var(--gap));display:flex;flex-direction:column;background:#101217;border-right:1px solid var(--line);transform:translateX(-102%);visibility:hidden;transition:transform .34s cubic-bezier(.16,1,.3,1),visibility 0s .34s}
+.ph-open #phNav{transform:none;visibility:visible;transition:transform .34s cubic-bezier(.16,1,.3,1)}
+#phNav button{border:0;padding:0;background:none;color:var(--text);font:640 14px/1 var(--num);font-stretch:86%}
+#phShut{position:absolute;left:calc(var(--sx) + var(--gap));top:var(--gap);width:var(--mb);height:44px;display:grid;place-items:center}
+#phShut path{transform-origin:12px 12px;transition:transform .38s cubic-bezier(.34,1.45,.5,1) .08s,opacity .15s}.ph-open #phShut .m1{transform:translateY(5px) rotate(45deg)}.ph-open #phShut .m2{opacity:0}.ph-open #phShut .m3{transform:translateY(-5px) rotate(-45deg)}
+.ph-top{flex:none;display:flex;align-items:center;gap:4px;height:44px;padding-left:calc(var(--mb) + 8px)}
+.ph-top .master{flex:1;min-width:0;display:flex;align-items:center;gap:8px;margin:0 6px 0 0;width:auto}.ph-top .master input{flex:1;min-width:0;height:44px}.ph-top .master svg{width:19px;height:19px;color:var(--dim);flex:none}.ph-top .master svg:first-child{display:none}
+.ph-top>button{flex:none;width:44px;height:44px;display:grid;place-items:center}.ph-top>button svg{width:22px;height:22px}.ph-full .ph-top [data-v=full]{display:none}
+.ph-g{flex:1 1 0;min-height:0;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);align-items:stretch}
+.ph-g button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-width:0;min-height:0}
+.ph-g i{display:grid;place-items:center;transition:transform .35s cubic-bezier(.34,1.45,.5,1),background .2s,color .2s}.ph-g button:active i{transform:scale(.86)}.ph-g svg{width:24px;height:24px}
+/* dove vai: i tre posti, grandi */
+.ph-g.go{flex-grow:1.25;gap:8px;margin:4px 0 6px}#phNav .go button{border-radius:14px;background:rgba(255,255,255,.055);font:780 18px/1 var(--num);font-stretch:74%}.go svg{width:30px;height:30px}
+#phNav .go .on{background:#f2f3f6;color:#111318}.go [data-v=auto].on i{transform:rotate(60deg)}.ph-am .go [data-v=auto]:not(.on) i{color:var(--ok)}
+/* cosa accendi: tasti rotondi, verdi quando sono accesi (rosso solo Rec) */
+.ph-g.on i{width:46px;height:46px;border-radius:50%;background:rgba(255,255,255,.07)}#phNav .lit i{background:var(--ok);color:#0b0b0f}#phNav [data-v=rec].lit i{background:#ff2d4d;color:#fff}[data-v=rec].lit{font-variant-numeric:tabular-nums}
+/* il resto */
+.ph-g.etc{flex-grow:.9;border-top:1px solid var(--line);margin-top:2px}#phNav .etc button{color:var(--dim)}#phNav .etc .on{color:#fff}
+@media (max-height:329px){.ph-g.on i{width:40px;height:40px}.ph-g button{gap:5px}}
+@media (prefers-reduced-motion:reduce){#phNav,#phShut path,#phVeil,.ph-g i{transition:none!important}}
+
+/* viste */
+.phone[data-ph=mix] .bottom,.phone:not([data-ph=mix]) .console{display:none}
+.phone[data-ph=lib] .sidepanel,.phone:is([data-ph=auto],[data-ph=more]) :is(.side,.panel:not(.sidepanel)){display:none}
+/* cuffia: la riga dei comandi si apre tra onde e deck e tutto si stringe un po', non copre niente */
+.phone #hpBar{display:none;grid-row:2;height:44px;align-items:center;justify-content:center;gap:6px;background:#101217;border-radius:12px}
+.phone[data-ph=mix]:has(body.hp-open){--wv:44px}.phone[data-ph=mix]:has(body.hp-open) .app{grid-template-rows:auto auto minmax(0,1fr)}
+.phone[data-ph=mix] .hp-open #hpBar{display:flex}.phone[data-ph=mix] body.hp-open .console{grid-row:3}
+.phone .hp-box{height:44px;padding:0 4px;gap:14px;overflow:visible}.phone .hp-vol{margin:0}.phone .hp-vol input{width:130px;height:40px}.phone .hp-out{height:38px;margin:0}
+.phone #hpBtn{width:42px;height:40px}
+
+/* onde: due righe mentre si suona, una sola accanto all'altra nelle altre viste */
+.phone body .waves{grid-row:1;height:var(--wv)}
+.phone:not([data-ph=mix]) body .waves{height:44px;padding:0 var(--mb);grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}
+.phone:not([data-ph=mix]) .waves .wv+.wv{border-top:0;border-left:1px solid var(--line)}
+.ph-tag{display:none}
+.phone:not([data-ph=mix]) .ph-tag{position:absolute;left:0;top:0;bottom:0;z-index:2;display:flex;align-items:center;gap:7px;padding:0 24px 0 7px;border:0;border-radius:0;background:linear-gradient(90deg,#07080b 72%,transparent)}
+.ph-tag i{font:750 13px var(--num);width:24px;height:24px;border-radius:50%;display:grid;place-items:center;color:var(--tc);box-shadow:inset 0 0 0 1.5px var(--tc)}
+.ph-tag[data-d=A]{--tc:var(--a)}.ph-tag[data-d=B]{--tc:var(--b)}.ph-tag.on i{background:var(--tc);color:#0a0b0f}
+.ph-tag span{font:700 16px var(--num);font-stretch:75%;font-variant-numeric:tabular-nums;min-width:32px;text-align:left}
+.phone .mout{left:auto;right:calc(var(--mb) + 6px);top:3px;bottom:auto;z-index:2;padding:1px 7px;border-radius:8px;background:rgba(7,8,11,.78);font:600 12.5px/16px var(--num)}.phone .mout:has(b:empty){display:none}
+.phone .mixhud{left:calc(var(--mb) + 8px);top:50%;font-size:12.5px;padding:4px 10px}
+
+/* deck: il disco al centro, i tasti ai lati, tutto simmetrico. Ogni misura viene dallo spazio che c'è, niente si allunga */
+.phone body .console{grid-row:2;grid-template-columns:minmax(0,1fr) 196px minmax(0,1fr);gap:var(--gap);min-height:0}
+.phone .deck{display:grid;grid-template:auto auto minmax(0,1fr) auto/minmax(0,1fr);gap:6px;padding:8px;min-height:0;overflow:hidden}
+.phone .deck>[hidden],.phone .deck .full>[hidden]{display:none!important}
+.ph-info{display:flex;flex-direction:column;align-items:center;gap:2px;min-width:0;text-align:center}
+.phone .ph-info :is(.title,.artist){width:100%;max-width:100%;margin:0;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.phone .deck .title{position:relative;font:750 17px/20px var(--num);font-stretch:82%}.phone .deck .artist{font:550 13px/16px var(--num);color:var(--dim)}
+.phone .deck .stats{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:22px;width:100%;margin:0;height:24px}
+.phone .stats .stat{min-width:0;display:flex;align-items:center;gap:4px}.phone .stats .stat:first-child{justify-content:flex-end}.phone .stats .stat:last-child{justify-content:flex-start}
+.phone .deck .stat .v{font-size:18px;line-height:24px}.phone .stat .keychip{font-size:14.5px;min-width:0;padding:2px 6px;line-height:17px!important}
+.phone .deck .stat:not(.kl) .l,.phone .kl .kt{display:none}.phone .stat.kl{margin:-8px 0;padding:8px 0}.phone .stat.kl{position:relative}.phone .stat.kl .l{position:absolute;left:calc(100% + 3px);display:flex;margin:0}/* il lucchetto sta fuori: la tonalità resta sotto il titolo, al centro */
+.phone .deck .overview{height:18px;width:100%}
+.ph-jog{container-type:size;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;justify-items:center;min-height:0}
+.phone body .deck .disc{width:min(100cqh - 6px,100cqw - 112px);height:auto;aspect-ratio:1}
+.phone .disc:not(.art) .disc-art{inset:30%}
+.ph-side{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:clamp(4px,100cqh - 100px,14px)}
+.phone .deck .ph-side button{flex:none;width:min(48px,50cqh - 2px);height:min(48px,50cqh - 2px);padding:0;border-radius:50%;display:grid;place-items:center;font:750 12.5px/1 var(--num);font-stretch:84%;letter-spacing:0}
+.phone .ph-side .play svg{width:22px;height:22px}.phone .ph-side .hpi{width:20px;height:20px}
+/* deck basso: i tasti si mettono in riga ai lati del disco e restano grandi */
+@container (max-height:83px){.phone body .deck .disc{width:min(100cqh - 4px,100cqw - 188px)}.ph-side{flex-direction:row;gap:4px}.phone .deck .ph-side button{width:42px;height:42px}}
+/* niente aloni colorati: acceso si capisce dal bordo e dal colore pieno (e il telefono scalda meno) */
+.phone .deck,.phone .fader{box-shadow:none!important}.phone .deck.playing .disc{box-shadow:0 0 0 2px var(--dc)}.phone .disc.grab{box-shadow:0 0 0 3px var(--dc)}
+.phone .deck :is(.badge,.play,.sync,.pad),.phone .sw{box-shadow:none!important}.phone #xfader::-webkit-slider-runnable-track{box-shadow:none}
+.phone .deck .full{display:flex;flex-direction:column;gap:6px;min-width:0}
+/* deck vuoto: solo l'invito */
+.ph-free :is(.stats,.overview,.disc-spin::after){visibility:hidden}.phone .deck.ph-free .stats{display:none}.phone .deck.ph-free .artist{display:block!important;line-height:24px;font-size:14px}
+.phone .ph-free :is(.ph-side,.full){opacity:.45}.phone .deck.ph-free .disc-spin{opacity:.8}
+.ph-tabs{display:flex;height:28px;box-sizing:border-box;padding:2px;border-radius:9px;background:#0a0b0f}
+.ph-tabs button{position:relative;flex:1 1 auto;min-width:0;height:24px;padding:0 2px;text-align:center;border:0;border-radius:7px;background:none;color:var(--dim);font:650 13px var(--num);font-stretch:82%}
+.ph-tabs button::before{content:"";position:absolute;inset:-6px 0}
+.ph-tabs button.on{background:#2a2e38;color:#fff}
+.ph-pg{display:none;align-items:center;justify-content:center;gap:6px;height:42px;min-width:0}
+.deck[data-pg=cue] [data-p=cue].ph-pg,.deck[data-pg=loop] [data-p=loop].ph-pg,.deck[data-pg=fx] [data-p=fx].ph-pg,.deck[data-pg=stem] [data-p=stem].ph-pg,.deck[data-pg=pitch] [data-p=pitch].ph-pg{display:flex}
+.phone .ph-pg .hot{display:flex;flex:4;gap:5px}.phone .deck .hot .pad{height:42px;padding:0;display:grid;place-items:center;font-size:16px}
+.phone .ph-pg .jumps{flex:1.6;height:42px;box-sizing:border-box;max-width:none}.phone .jumps button{flex:1;min-width:0;padding:0;font-size:14px}
+.phone .deck .ph-pg .hcar{height:44px}.phone .deck .ph-pg .hcar :is(.hprev,.hnext,.hsel){height:40px;line-height:normal;align-items:center}
+.phone .deck .ph-pg .hcar :is(.hprev,.hnext) span{font-size:12.5px}
+.phone .deck .ph-pg .hcar .hsel{flex:1 1 auto;min-width:56px;font-size:14px}
+.phone .ph-pg .trio{flex:1}.phone .deck .trio .chipbtn{height:44px;font-size:14px}
+.phone .deck .hbeat{height:44px;min-width:40px;font-size:14px}.phone .deck .hamt{width:44px;height:44px}
+.phone .ph-pg .pitch{display:flex;flex:1;align-items:center;gap:5px;min-width:0}.phone .ph-pg .pitch button{width:40px;height:44px;flex:none}
+.phone .ph-pg .pitch .pitchSl{height:44px;flex:1;min-width:30px;touch-action:none}.phone .ph-pg .pitchv{min-width:44px;text-align:right}
+.phone .ph-pg .pitch .bpmback{display:none}
+.phone .dmore{top:auto!important;bottom:8px;max-height:calc(100dvh - 16px);overflow:auto}.phone .dmore>div>span:first-child{white-space:nowrap}.phone .dmore .seg button{height:34px}
+.phone .fxpop{max-height:calc(100dvh - 16px);overflow:auto}
+
+@media (max-height:389px){.phone .deck .artist{display:none}}
+@media (max-height:339px){.phone .deck .overview{height:12px}.ph-tabs{height:26px}}
+
+/* mixer allo specchio: fader fuori, manopole dentro, in mezzo un nome solo per riga */
+.phone body .mixer{display:grid;grid-template:minmax(0,1fr) 42px/minmax(0,1fr) 36px minmax(0,1fr);gap:6px 0;padding:8px 6px 6px;align-content:stretch;min-height:0}
+.phone .ch{display:flex;flex-direction:row;gap:0;min-width:0;min-height:0;align-items:stretch}
+.phone .ch .knobs,.ph-lab{flex:1;min-width:0;display:flex;flex-direction:column;gap:0;min-height:0}
+.phone .ch .kw{flex:1 1 0;width:100%;min-height:0;display:grid;place-items:center;gap:0;touch-action:none}
+.phone .ch .knob{width:32px;height:32px;margin:0;pointer-events:none}.phone .knob .cap{inset:5px}.phone .klabel{display:none}
+.ph-lab span{flex:1 1 0;display:grid;place-items:center;font:620 13px/1 var(--num);font-stretch:84%;color:var(--dim)}
+.phone .fdc{width:40px;flex:none}.phone .fdc .hpb{display:none}.phone .fd{width:40px;touch-action:none}.phone .fd .fader{pointer-events:none;width:40px}
+.phone .fader::-webkit-slider-thumb{width:34px!important;height:18px!important;margin-left:-14.5px!important}
+.phone .xfade{grid-column:1/-1;margin:0;padding:0 12px;gap:10px;touch-action:none;border-radius:9px;background:#0a0b0f}.phone .xfade b{font:780 15px/1 var(--num);width:12px;text-align:center}
+.phone .xfade input{pointer-events:none;min-width:0;width:100%}.phone #xfader::-webkit-slider-thumb{width:22px;height:32px;border-radius:7px;margin-top:-14px}
+
+/* schermi stretti */
+@container (max-width:759px){.phone body .console{grid-template-columns:minmax(0,1fr) 184px minmax(0,1fr)}.phone .ph-pg .pitchv{display:none}.phone .ph-pg .hot{gap:4px}}
+@container (max-width:719px){.phone body .console{grid-template-columns:minmax(0,1fr) 176px minmax(0,1fr)}.phone .ph-pg .jumps{display:none!important}.phone .fdc,.phone .fd,.phone .fd .fader{width:36px}.phone .ch .knob{width:30px;height:30px}}
+
+/* libreria */
+.phone body .bottom{grid-row:2;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
+.phone[data-ph=lib] body .bottom{grid-template-columns:158px minmax(0,1fr)}
+.phone .side{padding:6px 5px}.phone .side button:not(.ib){min-height:38px;font-size:13.5px}.phone .side .ib{width:38px;height:38px}.phone .side .ib svg{width:19px;height:19px}
+.phone .panel .bar{padding:5px 8px}.phone .panel .bar input[type=search]{height:36px!important;font-size:16px;user-select:text;-webkit-user-select:text}
+.phone #lib th{font-size:12.5px;padding:7px 6px}.phone #lib :is(th,td):is(:nth-child(1),:nth-child(6),:nth-child(7)){display:none}
+.phone #lib tr.sp td{display:table-cell}
+.phone #lib th:nth-child(3){width:26%!important}.phone #lib th:nth-child(4){width:52px!important}.phone #lib th:nth-child(5){width:54px!important}.phone #lib th:nth-child(8){width:134px!important}
+.phone #libBody td{height:40px;padding:0 6px}.phone #libBody td:nth-child(2){font-size:14.5px}.phone #libBody .cov{width:32px;height:32px;margin-right:8px}
+.phone #libBody td.act{position:relative;width:auto;padding:0}
+.phone #libBody tr.trk .rowact{right:0;gap:2px;padding:0 4px 0 0;opacity:1;pointer-events:auto;background:none}
+.phone #libBody tr.trk .rowact button{width:42px;height:36px;font:700 14px var(--num);border:0;border-radius:9px;background:rgba(255,255,255,.07)}
+.phone .rowact [data-act=A]{color:var(--a)}.phone .rowact [data-act=B]{color:var(--b)}
+.phone #libBody tr.trk:not(.sel) .rowact button:not([data-act=A],[data-act=B],[data-act=Q]){display:none}
+.phone .rowact button:not([data-act=A],[data-act=B],[data-act=Q]){order:-1}/* A, B e Q non si spostano mai da sotto il dito */
+.phone .plact .seg{display:none}
+.phone #libBody tr.trk.sel .rowact{padding-left:26px;background:linear-gradient(90deg,transparent,#23262e 24px)}
+
+/* automix e altro */
+.phone #tab-automix:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 18px;padding:0 12px;overflow:hidden}
+.ph-l,.ph-r{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;overflow-y:auto;padding:10px 0;overscroll-behavior:contain}
+.phone .ph-r .am-qh{border:0;padding:0}.phone .am-qh .iconb{width:42px;height:38px}.phone #queue{margin:0}.phone #queue .entry{display:none}.phone #queue .qb{width:38px;height:40px}
+.phone .am-opt{min-height:40px}.phone .am-seg,.phone .am-step{height:40px}.phone .sidepanel .am-seg button{height:36px}.phone .am-step .hprev,.phone .am-step .hnext{width:42px}.phone .am-step button{height:40px}
+.phone .am-menu button{min-height:42px;font-size:15px}
+.phone .sidepanel:has(#tab-requests:not([hidden])) .rq-intro>b,.phone[data-ph=auto] .tabs,.phone .tabs button:not(.on),.phone .tabs .seg-ind{display:none}
+.phone .tabs{height:auto;padding:8px 12px 0;background:none;border:0;justify-content:flex-start}/* si cambia dal menu: qui resta solo il titolo */
+.phone .tabs button.on{flex:none;display:flex;gap:8px;height:30px;padding:0;background:none;pointer-events:none;font:780 21px var(--num);font-stretch:72%}.phone .tabs .tl{display:inline}.phone .tabs button.on svg{width:20px;height:20px}
+.phone .fxgrid{grid-template-columns:repeat(4,minmax(0,1fr))}
+.phone .st-box{width:calc(100vw - 16px);height:calc(100dvh - 12px);grid-template-columns:176px minmax(0,1fr);border-radius:16px}.phone .st-nav{overflow:auto}.phone .overlay{padding:0}
+
+/* inizio e telefono in verticale */
+.ph-start,.ph-turn{position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center;font-family:var(--num);background:radial-gradient(60% 90% at 0 0,rgba(63,162,255,.2),transparent 70%),radial-gradient(60% 90% at 100% 0,rgba(255,122,61,.18),transparent 70%),#0b0b0f}
+.ph-logo svg{height:40px;width:auto;display:block}
+.ph-start h1{margin:0;font-size:40px;line-height:1;font-weight:850;font-stretch:68%;letter-spacing:0}
+.ph-start .primary{min-width:210px;height:54px;border-radius:27px;font:800 20px var(--num);font-stretch:72%}
+.ph-start p{margin:0;color:var(--dim);font-size:14px;max-width:34em}
+.ph-turn{z-index:89;display:none;color:#fff}.ph-turn svg{width:84px;transform:rotate(-90deg);animation:phTurn .9s cubic-bezier(.34,1.45,.5,1) .3s both}.ph-turn b{font-size:28px;font-weight:800;font-stretch:70%}
+@keyframes phTurn{from{transform:rotate(-90deg)}to{transform:none}}
+@media (orientation:portrait){.phone .ph-turn{display:flex}}

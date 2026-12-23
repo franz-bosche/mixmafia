@@ -149,7 +149,8 @@
   if (typeof requirePro === 'function') {
     requirePro = (f) => {
       if (PLAN.has(f)) return true;
-      toastMsg(localStorage.getItem(K.dev) ? 'Funzione Pro: clicca "Passa a Pro" in alto' : 'Funzione Pro: clicca "Accedi" in alto per la prova gratuita');
+      if (Phone.on) toastMsg('Funzione Pro: apri Impostazioni, Account' + (localStorage.getItem(K.dev) ? '' : ' per la prova gratuita')); // sul telefono il pulsante in alto non c'è
+      else toastMsg(localStorage.getItem(K.dev) ? 'Funzione Pro: clicca "Passa a Pro" in alto' : 'Funzione Pro: clicca "Accedi" in alto per la prova gratuita');
       return false;
     };
   }

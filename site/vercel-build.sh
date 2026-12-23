@@ -17,6 +17,8 @@ PWA='<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" 
 python3 - "$PWA" <<'PY' || node -e 'const f="out/player/index.html",fs=require("fs");fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace("</head>",process.argv[1]+"</head>"))' "$PWA"
 import sys; f='out/player/index.html'; s=open(f,encoding='utf-8').read(); open(f,'w',encoding='utf-8').write(s.replace('</head>', sys.argv[1]+'</head>',1))
 PY
+# solo nelle anteprime (chiuse a chi non ha accesso, mai in produzione): /player/prova, l'app tutta sbloccata e senza accesso, per provarla sul telefono
+if [ "${VERCEL_ENV:-}" = preview ]; then node app/build.js; cp app/dist/index.html out/player/prova.html; fi
 node site/tools/versiona.mjs out   # indirizzi con impronta: il browser tiene i file e non li richiede a ogni visita
 node site/tools/csp.mjs out         # per ultimo: script estranei bloccati in ogni pagina
 grep -q 'manifest.webmanifest' out/player/index.html

@@ -30,15 +30,6 @@
 .cn-dot.ok{background:var(--ok)}.cn-dot.ok2{background:#7cc4ff}.cn-dot.wait{background:var(--warn);animation:cnBlink 1.2s infinite}.cn-dot.bad{background:var(--bad)}
 @keyframes cnBlink{50%{opacity:.35}}
 /* ---------- da telefono ---------- */
-.mm-mobile{position:fixed;inset:0;z-index:500;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(500px 340px at 0% -8%,rgba(79,157,255,.18),transparent 62%),radial-gradient(500px 340px at 100% -6%,rgba(255,138,76,.14),transparent 62%),#08090c;overflow:auto}
-.mm-mbox{max-width:380px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:14px}
-.mm-mlogo svg{height:28px;width:auto}
-.mm-mbox h1{font-size:26px;letter-spacing:-.6px;margin:6px 0 0}
-.mm-mbox p{color:var(--dim);line-height:1.5;margin:0;font-size:15px}
-.mm-msteps{display:flex;flex-direction:column;gap:8px;width:100%;text-align:left}
-.mm-msteps div{display:flex;gap:12px;align-items:center;background:var(--glass2);border:1px solid var(--line);padding:12px 14px;border-radius:14px;font-size:14.5px}
-.mm-msteps b{width:24px;height:24px;border-radius:50%;background:var(--glass3);display:grid;place-items:center;font-size:12px;flex:none}
-.mm-mbox .primary{margin-top:6px;padding:12px 22px;border-radius:12px;font-size:15px}
 /* ---------- B2B ---------- */
 body.b2b-on .app{grid-template-rows:auto auto auto auto minmax(0,1fr)}
 body.b2b-on .waves{height:116px}

@@ -1,31 +1,50 @@
 
 /* ---------- telefono in orizzontale (phone.js). Tutto sotto html.phone: sul computer non vale nessuna di queste regole ---------- */
-html.phone{--wv:72px;--rail:52px;--gap:6px;--disc:clamp(46px,calc(100dvh - 258px),150px);touch-action:manipulation;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
-.phone body{user-select:none;-webkit-user-select:none;overscroll-behavior:none;position:fixed;inset:0}
+html.phone{--wv:72px;--mb:46px;--gap:6px;--sx:max(env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));--sb:max(var(--gap),calc(env(safe-area-inset-bottom) - 8px));--disc:clamp(46px,calc(100dvh - 258px),150px);touch-action:manipulation;overscroll-behavior:none;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;-webkit-touch-callout:none}
+.phone body{user-select:none;-webkit-user-select:none;overscroll-behavior:none;position:fixed;inset:0;padding:0 var(--sx);container-type:inline-size}/* lo spazio vero è quello tra le tacche: le misure più sotto (@container) guardano quello */
 .phone body::after{display:none}
-.phone .app{height:100dvh;gap:var(--gap);padding:var(--gap) max(var(--gap),env(safe-area-inset-right)) max(var(--gap),env(safe-area-inset-bottom)) env(safe-area-inset-left);grid-template-columns:var(--rail) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
-.phone .app>*{grid-column:2}
+.phone .app{height:100dvh;gap:var(--gap);position:relative;padding:var(--gap) var(--gap) var(--sb);grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}/* margini uguali ai lati: con la tacca da una parte sola i deck restano al centro */
+.phone .app>*{grid-column:1}
 .phone .deck,.phone .mixer,.phone .panel,.phone .side,.phone .waves{border-radius:12px;box-shadow:none}
 .phone button{touch-action:manipulation}.phone .toast{top:max(8px,env(safe-area-inset-top));bottom:auto;width:max-content;max-width:80vw;font-size:14px}/* in alto: in basso c'è il crossfader */
-.phone body>[data-install],.phone .wavezoom,.phone .mwave,.phone header .logo,.phone .brandname,.phone #viewSeg,.phone #libcount{display:none!important}
+.phone body>[data-install],.phone .wavezoom,.phone .mwave,.phone .app>header{display:none!important}
 @media (max-height:329px){html.phone{--wv:52px;--disc:clamp(46px,calc(100dvh - 238px),150px)}}
 
+/* menu: chiuso è il primo pezzo della riga delle onde, aperto scorre da sinistra. Sotto non si sposta niente */
+#phMenu{position:absolute;left:var(--gap);top:var(--gap);z-index:42;width:var(--mb);height:var(--wv);padding:0;display:grid;place-items:center;border:0;border-radius:12px 0 0 12px;background:#15171d;color:#fff;box-shadow:1px 0 0 var(--line)}
+.phone:not([data-ph=mix]) #phMenu{height:44px}
+#phMenu svg{width:26px;height:26px;stroke-width:2.2}#phMenu path{transform-origin:12px 12px;transition:transform .35s cubic-bezier(.34,1.45,.5,1),opacity .15s}
+.ph-open #phMenu{height:44px;border-radius:12px;background:#2a2e38;box-shadow:none}
+.ph-open #phMenu .m1{transform:translateY(5px) rotate(45deg)}.ph-open #phMenu .m2{opacity:0}.ph-open #phMenu .m3{transform:translateY(-5px) rotate(-45deg)}
+#phMenu i{position:absolute;right:7px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--ok);display:none}.ph-am #phMenu i,.ph-rec #phMenu i{display:block}.ph-rec #phMenu i{background:#ff2d4d}.ph-open #phMenu i{display:none}
+#phMenu,#phNav,#phVeil{grid-area:auto}
+#phVeil{position:fixed;inset:0;z-index:40;background:rgba(5,6,9,.6);opacity:0;pointer-events:none;transition:opacity .22s}.ph-open #phVeil{opacity:1;pointer-events:auto}
+#phNav{position:absolute;left:calc(0px - var(--sx));top:0;bottom:0;z-index:41;box-sizing:border-box;width:calc(var(--sx) + 362px);padding:var(--gap) 8px var(--sb) calc(var(--sx) + var(--gap));display:flex;flex-direction:column;gap:6px;background:#101217;border-right:1px solid var(--line);transform:translateX(-102%);visibility:hidden;transition:transform .32s cubic-bezier(.16,1,.3,1),visibility 0s .32s}
+.ph-open #phNav{transform:none;visibility:visible;transition:transform .32s cubic-bezier(.16,1,.3,1)}
+.ph-top{flex:none;display:flex;align-items:center;gap:8px;height:44px;padding-left:calc(var(--mb) + 8px)}
+.ph-top .master{flex:1;min-width:0;display:flex;align-items:center;gap:8px;margin:0;width:auto}.ph-top .master input{flex:1;min-width:0;height:44px}.ph-top .master svg{width:20px;height:20px;color:var(--dim);flex:none}
+#phNav button{border:0;border-radius:12px;background:none;color:var(--text);padding:0}
+.ph-top>button{flex:none;width:46px;height:44px;display:grid;place-items:center}.ph-top>button svg{width:22px;height:22px}.ph-full .ph-top>button{display:none}
+.ph-grid{flex:1;min-height:0;display:grid;grid-template:repeat(4,minmax(0,1fr))/repeat(4,minmax(0,1fr));gap:5px}
+.phone #phNav .ph-grid button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;background:rgba(255,255,255,.05);font:620 13px/1 var(--num);font-stretch:84%}
+.ph-grid svg{width:24px;height:24px;flex:none;transition:transform .35s cubic-bezier(.34,1.45,.5,1)}.ph-grid button:active svg{transform:scale(.84)}.ph-grid .hpi{padding:1px;box-sizing:border-box}
+.phone #phNav .ph-grid .on{background:#2a2e38;color:#fff;box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.35)}.ph-grid [data-v=auto].on svg{transform:rotate(60deg)}
+.ph-grid .lit svg,.ph-am .ph-grid [data-v=auto] svg{color:var(--ok)}.ph-grid [data-v=rec].lit{font-variant-numeric:tabular-nums}.ph-grid [data-v=rec].lit svg{color:#ff2d4d}
+@media (prefers-reduced-motion:reduce){#phNav,#phMenu path,#phVeil{transition:none!important}}
+
 /* viste */
-#phNav{grid-column:1!important;grid-row:1/-1;display:flex;flex-direction:column;align-items:center;gap:4px}
-#phNav button{position:relative;width:44px;height:44px;flex:0 1 44px;padding:0;display:grid;place-items:center;border:0;border-radius:12px;background:none;color:var(--dim)}
-#phNav button.on{background:#2a2e38;color:#fff}#phNav svg{width:23px;height:23px;transition:transform .35s cubic-bezier(.34,1.45,.5,1)}#phNav button:active svg{transform:scale(.84)}
-#phNav [data-v=auto].on svg{transform:rotate(60deg)}
-#phNav [data-v=full]{margin-top:auto}.ph-full #phNav [data-v=full]{display:none}
-.phone:has(#amToggle.on) #phNav [data-v=auto]::after,.phone:has(#rec.on) #phNav [data-v=more]::after{content:"";position:absolute;right:6px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--ok)}
-.phone:has(#rec.on) #phNav [data-v=more]::after{background:#ff2d4d}
-.phone[data-ph=mix] :is(header,.bottom),.phone:not([data-ph=mix]) .console,.phone:is([data-ph=lib],[data-ph=auto]) header{display:none}
-.phone[data-ph=more] .app{grid-template-rows:auto auto minmax(0,1fr)}
-.phone[data-ph=more] header{grid-row:2}
+.phone[data-ph=mix] .bottom,.phone:not([data-ph=mix]) .console{display:none}
 .phone[data-ph=lib] .sidepanel,.phone:is([data-ph=auto],[data-ph=more]) :is(.side,.panel:not(.sidepanel)){display:none}
+/* cuffia: la riga dei comandi si apre tra onde e deck e tutto si stringe un po', non copre niente */
+.phone #hpBar{display:none;grid-row:2;height:44px;align-items:center;justify-content:center;gap:6px;background:#101217;border-radius:12px}
+.phone[data-ph=mix]:has(body.hp-open){--wv:50px;--disc:clamp(40px,calc(100dvh - 286px),150px)}.phone[data-ph=mix]:has(body.hp-open) .app{grid-template-rows:auto auto minmax(0,1fr)}
+.phone[data-ph=mix] .hp-open #hpBar{display:flex}.phone[data-ph=mix] body.hp-open .console{grid-row:3}
+.phone .hp-box{height:44px;padding:0 4px;gap:14px;overflow:visible}.phone .hp-vol{margin:0}.phone .hp-vol input{width:130px;height:40px}.phone .hp-out{height:38px;margin:0}
+.phone #hpBtn{width:42px;height:40px}
 
 /* onde: due righe mentre si suona, una sola accanto all'altra nelle altre viste */
 .phone body .waves{grid-row:1;height:var(--wv)}
-.phone:not([data-ph=mix]) body .waves{height:38px;grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}
+.phone:not([data-ph=mix]) body .waves{height:44px;padding-left:var(--mb);grid-template:minmax(0,1fr)/minmax(0,1fr) minmax(0,1fr)}
 .phone:not([data-ph=mix]) .waves .wv+.wv{border-top:0;border-left:1px solid var(--line)}
 .ph-tag{display:none}
 .phone:not([data-ph=mix]) .ph-tag{position:absolute;left:0;top:0;bottom:0;z-index:2;display:flex;align-items:center;gap:7px;padding:0 24px 0 7px;border:0;border-radius:0;background:linear-gradient(90deg,#07080b 72%,transparent)}
@@ -33,13 +52,13 @@ html.phone{--wv:72px;--rail:52px;--gap:6px;--disc:clamp(46px,calc(100dvh - 258px
 .ph-tag[data-d=A]{--tc:var(--a)}.ph-tag[data-d=B]{--tc:var(--b)}.ph-tag.on i{background:var(--tc);color:#0a0b0f}
 .ph-tag span{font:700 16px var(--num);font-stretch:75%;font-variant-numeric:tabular-nums;min-width:32px;text-align:left}
 .phone .mout{left:auto;right:6px;top:3px;bottom:auto;z-index:2;padding:1px 7px;border-radius:8px;background:rgba(7,8,11,.78);font:600 12.5px/16px var(--num)}.phone .mout:has(b:empty){display:none}
-.phone .mixhud{left:8px;top:50%;font-size:12.5px;padding:4px 10px}
+.phone .mixhud{left:calc(var(--mb) + 8px);top:50%;font-size:12.5px;padding:4px 10px}
 
 /* deck */
 .phone body .console{grid-row:2;grid-template-columns:minmax(0,1fr) 196px minmax(0,1fr);gap:var(--gap);min-height:0}
 .phone .deck{padding:8px;gap:7px;min-height:0;overflow:hidden}
 .phone .dhead{flex:1;min-height:0;gap:10px;align-items:center}
-.phone body .deck .disc{width:var(--disc);height:var(--disc)}
+.phone body .deck .disc{width:min(var(--disc),14cqw);height:auto;aspect-ratio:1}
 .phone .disc:not(.art) .disc-art{inset:30%}
 .phone .dmain{gap:6px}.phone .dhead .top{display:block;min-height:0}
 .phone .deck .title{font:700 16px/1.2 var(--num);font-stretch:84%}.phone .deck .artist{font:550 13px/1.25 var(--num);margin:0}
@@ -73,7 +92,7 @@ html.phone{--wv:72px;--rail:52px;--gap:6px;--disc:clamp(46px,calc(100dvh - 258px
 .phone .fxpop{max-height:calc(100dvh - 16px);overflow:auto}
 
 @media (max-height:349px){.phone .deck .artist{display:none}.phone .deck .overview{height:18px}}
-@media (min-width:900px){.phone .deck .stat .v{font-size:21px}.phone .stat .keychip{font-size:16px}}
+@container (min-width:900px){.phone .deck .stat .v{font-size:21px}.phone .stat .keychip{font-size:16px}}
 
 /* mixer: due colonne di manopole, due fader, crossfader in basso */
 .phone body .mixer{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) 46px;gap:2px 0;padding:6px;align-content:stretch;min-height:0}
@@ -89,13 +108,12 @@ html.phone{--wv:72px;--rail:52px;--gap:6px;--disc:clamp(46px,calc(100dvh - 258px
 @media (max-height:349px){.phone .ch .kw:first-child{display:none}}
 
 /* telefoni corti: il posto va ai tasti che si toccano */
-@media (max-width:819px){.phone body .console{grid-template-columns:minmax(0,1fr) 180px minmax(0,1fr)}.phone .ph-pg .hot{gap:4px}}
-@media (max-width:759px){.phone body .console{grid-template-columns:minmax(0,1fr) 168px minmax(0,1fr)}.phone .ph-pg .pitchv{display:none}}
-@media (max-width:719px){html.phone{--rail:46px;--disc:clamp(46px,calc(100dvh - 292px),74px)}.phone .deck .transport .hpb,.phone .ph-pg .jumps,.phone .deck .kl .l{display:none!important}.phone .transport .cl{gap:5px}}
+@container (max-width:819px){.phone body .console{grid-template-columns:minmax(0,1fr) 180px minmax(0,1fr)}.phone .ph-pg .hot{gap:4px}}
+@container (max-width:759px){.phone body .console{grid-template-columns:minmax(0,1fr) 168px minmax(0,1fr)}.phone .ph-pg .pitchv{display:none}}
+@container (max-width:719px){.phone .app{--disc:clamp(46px,calc(100dvh - 292px),74px)}.phone body.hp-open .app{--disc:clamp(40px,calc(100dvh - 330px),74px)}.phone .deck .transport .hpb,.phone .ph-pg .jumps,.phone .deck .kl .l{display:none!important}.phone .transport .cl{gap:5px}}
 
 /* libreria */
 .phone body .bottom{grid-row:2;grid-template-columns:minmax(0,1fr);gap:var(--gap)}
-.phone[data-ph=more] body .bottom{grid-row:3}
 .phone[data-ph=lib] body .bottom{grid-template-columns:158px minmax(0,1fr)}
 .phone .side{padding:6px 5px}.phone .side button:not(.ib){min-height:38px;font-size:13.5px}.phone .side .ib{width:38px;height:38px}.phone .side .ib svg{width:19px;height:19px}
 .phone .panel .bar{padding:5px 8px}.phone .panel .bar input[type=search]{height:36px!important;font-size:16px;user-select:text;-webkit-user-select:text}
@@ -118,11 +136,10 @@ html.phone{--wv:72px;--rail:52px;--gap:6px;--disc:clamp(46px,calc(100dvh - 258px
 .phone .ph-r .am-qh{border:0;padding:0}.phone .am-qh .iconb{width:42px;height:38px}.phone #queue{margin:0}.phone #queue .entry{display:none}.phone #queue .qb{width:38px;height:40px}
 .phone .am-opt{min-height:40px}.phone .am-seg,.phone .am-step{height:40px}.phone .sidepanel .am-seg button{height:36px}.phone .am-step .hprev,.phone .am-step .hnext{width:42px}.phone .am-step button{height:40px}
 .phone .am-menu button{min-height:42px;font-size:15px}
-.phone[data-ph=auto] .tabs,.phone .tabs [data-tab=automix]{display:none}
-.phone .tabs button{min-height:38px}.phone .fxgrid{grid-template-columns:repeat(4,minmax(0,1fr))}
-.phone header{height:42px;gap:8px;overflow-x:auto;scrollbar-width:none}.phone header>*{flex:none}.phone header .spacer{flex:1 0 0}
-.phone header :is(.qbtn,.pill-btn,.round-sm){height:40px}.phone header .round-sm,.phone header #quantize{width:42px}
-.phone header .master{display:flex;align-items:center;gap:6px;width:150px;margin:0}.phone header .master input{flex:1;min-width:0;height:40px}.phone header .master svg{width:18px;height:18px;color:var(--dim);flex:none}
+.phone .sidepanel:has(#tab-requests:not([hidden])) .rq-intro>b,.phone[data-ph=auto] .tabs,.phone .tabs button:not(.on),.phone .tabs .seg-ind{display:none}
+.phone .tabs{height:auto;padding:8px 12px 0;background:none;border:0;justify-content:flex-start}/* si cambia dal menu: qui resta solo il titolo */
+.phone .tabs button.on{flex:none;display:flex;gap:8px;height:30px;padding:0;background:none;pointer-events:none;font:780 21px var(--num);font-stretch:72%}.phone .tabs .tl{display:inline}.phone .tabs button.on svg{width:20px;height:20px}
+.phone .fxgrid{grid-template-columns:repeat(4,minmax(0,1fr))}
 .phone .st-box{width:calc(100vw - 16px);height:calc(100dvh - 12px);grid-template-columns:176px minmax(0,1fr);border-radius:16px}.phone .st-nav{overflow:auto}.phone .overlay{padding:0}
 
 /* inizio e telefono in verticale */

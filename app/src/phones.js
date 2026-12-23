@@ -197,7 +197,7 @@ const Phones = {
   menuOut() {
     if (!this.box) return; const a = this.box.querySelector('[data-hp=out]'), s = this.s, m = this.mainDev(), o = this.outs();
     const list = [['off', 'Nessuna cuffia'], ...o.filter((d) => !m || d.deviceId !== m.deviceId).map((d) => ['d:' + d.deviceId, d.label || 'Uscita senza nome'])];
-    if (!o.length) list.push(['find', 'Un\'altra uscita del computer…']);
+    if (!o.length && (!Phone.on || ctx.setSinkId)) list.push(['find', Phone.on ? 'Un\'altra uscita…' : 'Un\'altra uscita del computer…']);
     if (ctx.destination.maxChannelCount >= 4) list.push(['ch34', 'Canali 3 e 4 della console']);
     list.push(['split', 'Cavo a Y']);
     if (this.live) list.push(['test', 'Prova il suono in cuffia']); if (ctx.setSinkId) list.push(['main', 'Cambia uscita delle casse…']);

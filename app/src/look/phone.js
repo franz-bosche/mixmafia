@@ -1,15 +1,20 @@
 // ======================= MixMafia suonata dal telefono (in orizzontale) =======================
 // Inserito da build.js dentro app.js, prima di init(). Stessa app, stessi comandi e stesso motore: qui si dispongono per le dita.
+// Android e iPhone: su iPhone mancano schermo intero, blocco dell'orientamento e Web MIDI, il resto è uguale.
 // Si accende solo su telefono (schermo piccolo e tocco) oppure con ?telefono nell'indirizzo. Sul computer non cambia nulla.
 // Tutto l'aspetto è in look/phone.css, sotto html.phone.
 const Phone = {
   on: /[?&]telefono\b/.test(location.search) || (Math.min(screen.width, screen.height) < 760 && matchMedia('(pointer:coarse)').matches),
   view: 'mix', want: false, back: false, lock: null,
+  ios: /iPhone|iPad|iPod/.test(navigator.userAgent), app: matchMedia('(display-mode:standalone)').matches || navigator.standalone === true,
   I: {
+    menu: '<path class="m1" d="M5 7h14"/><path class="m2" d="M5 12h14"/><path class="m3" d="M5 17h14"/>',
     mix: '<circle cx="12" cy="12" r="8.6"/><circle cx="12" cy="12" r="2.6"/><path d="M12 6.4a5.6 5.6 0 0 1 5.6 5.6"/>',
     lib: '<path d="M4 6h10M4 11h10M4 16h6"/><path d="M15 18.5V9.5l5-1.2v8.4"/><circle cx="13.3" cy="18.4" r="1.8"/><circle cx="18.3" cy="16.7" r="1.8"/>',
     auto: '<path d="M12 4v16M18.9 8 5.1 16M18.9 16 5.1 8" stroke-width="3.4"/>',
-    more: '<path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="2.6"/><circle cx="9" cy="16" r="2.6"/>',
+    add: '<circle cx="12" cy="12" r="8.6"/><path d="M12 8v8M8 12h8"/>',
+    rec: '<circle cx="12" cy="12" r="8.6"/><circle cx="12" cy="12" r="4" fill="currentColor"/>',
+    acc: '<circle cx="12" cy="8.5" r="3.9"/><path d="M4.8 20c.7-3.7 3.5-5.8 7.2-5.8s6.5 2.1 7.2 5.8"/>',
     full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'
   },
   svg(k) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${this.I[k]}</svg>`; },
@@ -18,33 +23,71 @@ const Phone = {
     if (!this.on) return;
     document.documentElement.classList.add('phone'); document.documentElement.dataset.ph = 'mix';
     $('meta[name=viewport]').content = 'width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no';
-    Analyzer.max = Math.min(Analyzer.max, 2);
+    Analyzer.max = Math.min(Analyzer.max, this.ios ? 1 : 2); // Safari chiude le pagine che usano troppa memoria
+    if (!this.ios) return;
+    // la musica si sente anche con la levetta del silenzioso; dalla schermata Home si apre senza le barre di Safari
+    try { navigator.audioSession.type = 'playback'; } catch (e) { }
+    for (const [k, v] of [['apple-mobile-web-app-capable', 'yes'], ['apple-mobile-web-app-status-bar-style', 'black-translucent']]) { const m = document.createElement('meta'); m.name = k; m.content = v; document.head.append(m); }
+    addEventListener('gesturestart', (e) => e.preventDefault()); // Safari ignora user-scalable
   },
   init() {
     if (!this.on) return;
-    this.rail(); this.deck(decks.A); this.deck(decks.B); this.strip(); this.mixer(); this.automix(); this.taps(); this.start();
+    this.menu(); this.deck(decks.A); this.deck(decks.B); this.strip(); this.mixer(); this.automix(); this.taps(); this.start();
     const base = showTab; showTab = (n) => { base(n); this.go(n === 'automix' ? 'auto' : 'more'); };
-    $('.master').title = 'Volume generale'; $('header .spacer').after($('.master'));
+    $('.app').append($('#hpBar'));
     addEventListener('contextmenu', (e) => { if (!e.target.closest('input[type=text],input[type=search]')) e.preventDefault(); });
-    document.addEventListener('visibilitychange', () => this.awake());
+    // dopo una telefonata o il blocco dello schermo il motore audio resta fermo: riparte tornando qui o al primo tocco
+    document.addEventListener('visibilitychange', () => { this.awake(); if (!document.hidden && (decks.A.playing || decks.B.playing)) resumeAudio(); });
+    document.addEventListener('touchend', resumeAudio, { capture: true, passive: true });
     document.addEventListener('fullscreenchange', () => this.fsChange());
     // la scelta dei file fa uscire dallo schermo intero: al primo tocco dopo si rientra
     for (const id of ['#fileInput', '#folderInput', '#rbInput']) $(id).addEventListener('click', () => { this.back = this.back || this.want; });
     addEventListener('pointerup', () => { if (this.back && !document.fullscreenElement) { this.back = false; this.full(); } }, true);
     this.go('mix', true);
   },
-  // ---- viste ----
-  rail() {
-    const n = this.nav = document.createElement('nav'); n.id = 'phNav'; n.setAttribute('aria-label', 'Viste');
-    n.innerHTML = [['mix', 'Suona'], ['lib', 'Libreria'], ['auto', 'Automix'], ['more', 'Altro'], ['full', 'Schermo intero']].map(([k, t]) => `<button data-v="${k}" title="${t}" aria-label="${t}">${this.svg(k)}</button>`).join('');
-    n.onclick = (e) => { const b = e.target.closest('button'), v = b && b.dataset.v; if (!v) return; if (v === 'full') this.full(); else if (v === 'auto') showTab('automix'); else if (v === 'more') showTab(this.tab || 'mashup'); else this.go(v); };
-    $('.app').prepend(n); n.querySelector('[data-v=full]').hidden = !document.documentElement.requestFullscreen;
+  // ---- menu a sinistra: chiuso è un tasto solo sulle onde, così i deck restano al centro; aperto ha tutte le funzioni ----
+  menu() {
+    const own = (s) => { const e = $(s); return e ? e.outerHTML : ''; }, tab = (t) => own(`.tabs [data-tab="${t}"] svg`), sec = (t) => own(`#settings [data-sec="${t}"] svg`), S = (k) => this.svg(k);
+    const T = [['mix', 'Suona', S('mix')], ['lib', 'Libreria', S('lib')], ['auto', 'Automix', S('auto')], ['fx', 'Switch', tab('fx')],
+      ['add', 'Aggiungi', S('add')], ['mashup', 'Brano', tab('mashup')], ['requests', 'Richieste', tab('requests')], ['hist', 'Storico', own('#histBtn svg')],
+      ['hp', 'Cuffia', Phones.ICON], ['quant', 'Quantize', own('#quantize svg')], ['rec', 'Registra', S('rec')], ['connect', 'Collega', tab('connect')],
+      ['backup', 'Backup', sec('backup')], ['acc', 'Account', S('acc')], ['help', 'Aiuto', sec('help')], ['set', 'Impostazioni', own('#settingsBtn svg')]];
+    const b = this.btn = document.createElement('button'); b.id = 'phMenu'; b.innerHTML = this.svg('menu') + '<i></i>'; b.setAttribute('aria-controls', 'phNav'); b.onclick = () => this.open(!this.shown);
+    const n = this.nav = document.createElement('nav'); n.id = 'phNav'; n.setAttribute('aria-label', 'Menu'); n.inert = true;
+    n.innerHTML = `<div class="ph-top"></div><div class="ph-grid">${T.map(([k, t, i]) => `<button data-v="${k}" title="${t}">${i}<span>${t}</span></button>`).join('')}</div>`;
+    const top = n.firstChild, m = $('.master'); m.title = 'Volume generale'; top.append(m);
+    if (!this.app) { const f = document.createElement('button'); f.dataset.v = 'full'; f.title = 'Schermo intero'; f.setAttribute('aria-label', f.title); f.innerHTML = this.svg('full'); top.append(f); }
+    n.onclick = (e) => { const x = e.target.closest('button[data-v]'); if (x) this.pick(x.dataset.v); };
+    const veil = document.createElement('div'); veil.id = 'phVeil'; veil.onclick = () => this.open(false);
+    addEventListener('keydown', (e) => { if (e.key === 'Escape' && this.shown) this.open(false); });
+    $('.app').append(veil, n, b); this.open(false);
+    setInterval(() => this.lamps(), 300);
+  },
+  open(v) {
+    this.shown = v; document.documentElement.classList.toggle('ph-open', v); this.nav.inert = !v; if (v) this.lamps();
+    const t = v ? 'Chiudi il menu' : 'Apri il menu'; this.btn.title = t; this.btn.setAttribute('aria-label', t); this.btn.setAttribute('aria-expanded', v);
+  },
+  // ciò che si accende e si spegne lascia il menu aperto, così si vede; il resto porta dove serve e lo chiude
+  pick(k) {
+    if (k === 'quant') { $('#quantize').click(); return this.lamps(); }
+    if (k === 'rec') { $('#rec').click(); return this.lamps(); }
+    this.open(false);
+    if (k === 'mix' || k === 'lib') this.go(k); else if (k === 'auto') showTab('automix'); else if (k === 'add') $('#fileInput').click();
+    else if (k === 'hp') { this.go('mix'); $('#hpBtn').click(); } else if (k === 'hist') $('#histBtn').click(); else if (k === 'full') this.full(true);
+    else if (k === 'set') $('#settingsBtn').click(); else if (k === 'acc') Settings.open('account'); else if (k === 'backup' || k === 'help') Settings.open(k);
+    else { const b = $(`.tabs [data-tab="${k}"]`); if (b) b.click(); } // Richieste e Collega si preparano al clic sulla loro scheda
+  },
+  lamps() {
+    const rec = $('#rec').classList.contains('on'), am = Automix.on, H = document.documentElement; H.classList.toggle('ph-rec', rec); H.classList.toggle('ph-am', am);
+    if (!this.shown) return;
+    const at = this.view === 'more' ? this.tab : this.view, Q = $('#quantize').classList.contains('on'), lit = { quant: Q, rec, hp: Phones.live };
+    for (const x of this.nav.querySelectorAll('.ph-grid button')) { const k = x.dataset.v; x.classList.toggle('on', k === at); if (k === at) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); if (k in lit) { x.classList.toggle('lit', !!lit[k]); x.setAttribute('aria-pressed', !!lit[k]); } }
+    const l = $('#rec .lbl').textContent, t = rec ? l : 'Registra', c = this.nav.querySelector('[data-v=rec] span'); if (c.textContent !== t) c.textContent = t;
   },
   go(v, force) {
     if (v === 'more') { const b = $('.tabs button.on'); if (b) this.tab = b.dataset.tab; }
-    if (v === this.view && !force) return;
+    if (v === this.view && !force) return; if (v !== 'mix' && Phones.box) Phones.close();
     this.view = v; document.documentElement.dataset.ph = v;
-    for (const b of this.nav.children) { const on = b.dataset.v === v; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
     if (v === 'mix') requestAnimationFrame(() => { decks.A.renderOverview(); decks.B.renderOverview(); });
   },
   // ---- deck: transport sempre a vista, sotto una riga sola che cambia (Cue, Loop, Effetti, Voce, Pitch) ----
@@ -116,7 +159,7 @@ const Phone = {
     const NOW = '.play,.cue,.sync,.pad,.bj,.ph-tag', OWN = '.nudge,.fxcar .hsel,.rollcar .hsel', held = new Map();
     const fire = (b) => { b._tap = performance.now(); b.click(); };
     document.addEventListener('pointerdown', (e) => {
-      if (e.pointerType !== 'touch') return; const b = e.target.closest('.console button,#phNav button,.ph-tag'); if (!b || b.disabled || b.matches(OWN)) return;
+      if (e.pointerType !== 'touch') return; const b = e.target.closest('.console button,#phMenu,.ph-tag'); if (!b || b.disabled || b.matches(OWN)) return;
       if (b.matches(NOW)) { resumeAudio(); fire(b); } else held.set(e.pointerId, b);
     });
     document.addEventListener('pointerup', (e) => {
@@ -128,10 +171,12 @@ const Phone = {
     document.addEventListener('click', (e) => { if (!e.isTrusted || !e.detail) return; const b = e.target.closest('button'); if (b && b._tap && performance.now() - b._tap < 1200) { b._tap = 0; e.stopPropagation(); e.preventDefault(); } }, true);
   },
   // ---- schermo intero, orizzontale e sempre acceso ----
-  async full() {
-    this.want = true; const R = document.documentElement;
+  async full(ask) {
+    const R = document.documentElement;
+    if (!R.requestFullscreen) { if (ask) toast('Tocca Condividi, poi Aggiungi alla schermata Home', 5000); return this.awake(); }
+    this.want = true;
     try { if (!document.fullscreenElement && R.requestFullscreen) await R.requestFullscreen({ navigationUI: 'hide' }); } catch (e) { }
-    try { await screen.orientation.lock('landscape'); } catch (e) { }
+    try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e) { }
     this.awake();
   },
   fsChange() { const on = !!document.fullscreenElement; document.documentElement.classList.toggle('ph-full', on); if (!on && !this.back) this.want = false; },
@@ -141,7 +186,7 @@ const Phone = {
   },
   start() {
     const ov = document.createElement('div'); ov.className = 'ph-start'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'MixMafia');
-    ov.innerHTML = `<div class="ph-logo"><svg viewBox="62 204 388 104" aria-hidden="true"><defs><linearGradient id="phG" gradientUnits="userSpaceOnUse" x1="214" y1="214" x2="298" y2="298"><stop offset="0" stop-color="#3fa2ff"/><stop offset=".5" stop-color="#a78bfa"/><stop offset="1" stop-color="#ff7a3d"/></linearGradient></defs><path d="M82 302V210L130 256L178 210V302M334 302V210L382 256L430 210V302" fill="none" stroke="#fff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/><path d="M256 214V298M292.4 235L219.6 277M292.4 277L219.6 235" stroke="url(#phG)" stroke-width="28" stroke-linecap="round"/></svg></div><h1>Suona dal telefono</h1><button class="primary">Inizia</button><p>Per comandare il computer inquadra il QR nella sua scheda Collega.</p>`;
+    ov.innerHTML = `<div class="ph-logo"><svg viewBox="62 204 388 104" aria-hidden="true"><defs><linearGradient id="phG" gradientUnits="userSpaceOnUse" x1="214" y1="214" x2="298" y2="298"><stop offset="0" stop-color="#3fa2ff"/><stop offset=".5" stop-color="#a78bfa"/><stop offset="1" stop-color="#ff7a3d"/></linearGradient></defs><path d="M82 302V210L130 256L178 210V302M334 302V210L382 256L430 210V302" fill="none" stroke="#fff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/><path d="M256 214V298M292.4 235L219.6 277M292.4 277L219.6 235" stroke="url(#phG)" stroke-width="28" stroke-linecap="round"/></svg></div><h1>Suona dal telefono</h1><button class="primary">Inizia</button>${this.ios && !this.app ? '<p>A schermo intero: Condividi, poi Aggiungi alla schermata Home.</p>' : ''}<p>Per comandare il computer inquadra il QR nella sua scheda Collega.</p>`;
     ov.querySelector('button').onclick = () => { resumeAudio(); ov.remove(); this.full(); };
     const turn = document.createElement('div'); turn.className = 'ph-turn'; turn.innerHTML = '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="20" width="48" height="26" rx="5"/><path d="M49 30v6"/></svg><b>Gira il telefono</b>';
     document.body.append(ov, turn);

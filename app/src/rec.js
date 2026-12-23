@@ -18,7 +18,7 @@ const Rec = {
     }
   });`,
   MAX: 3.9e9,               // un WAV non può superare 4 GB: oltre (circa 6 ore) si continua in un secondo file
-  cur: null, busy: false, armed: 0, ui: null, _wk: null, _db: null,
+  cur: null, busy: false, armed: 0, ui: null, line: [], _wk: null, _db: null,
   // ---------- archivio su disco, separato da quello della libreria ----------
   db() {
     return this._db || (this._db = new Promise((res) => {
@@ -143,11 +143,11 @@ const Rec = {
   },
   async recoverOne(m) { const x = await this.info(m.id).catch(() => null); if (x && !x.saved && x.at === m.at) this.offer(x); },
   offer(m, ram, from) {
-    if ($('.rec-back')) return; // una alla volta: le altre al prossimo avvio
+    if ($('.rec-back')) { this.line.push([m, ram, from]); return; } // una alla volta, le altre in fila: quelle rimaste in memoria al prossimo avvio non ci sarebbero più
     const el = document.createElement('div'); el.className = 'bb-ask rec-back';
     const d = new Date(m.start), when = d.toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }) + ', ' + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
     el.innerHTML = `<div class="bb-askt"><b>Registrazione recuperata</b><span>${when} · ${SetHistory.ts(this.secs(m))}</span></div><button data-a="no">Elimina</button><button class="primary" data-a="ok">Salva</button>`;
-    const shut = () => { el.classList.remove('in'); setTimeout(() => el.remove(), 300); };
+    const shut = () => { el.classList.remove('in'); setTimeout(() => { el.remove(); const x = this.line.shift(); if (x) this.offer(...x); }, 300); };
     el.onclick = async (e) => {
       const b = e.target.closest('[data-a]'); if (!b) return;
       if (b.dataset.a === 'ok') { shut(); setTimeout(() => this.save(m, ram, from), 320); return; }

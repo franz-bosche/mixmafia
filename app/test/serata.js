@@ -29,6 +29,11 @@ const secs = (f) => { const b = fs.readFileSync(f); return b.readUInt32LE(40) / 
   const held = await p.evaluate(() => __dj.Rec.secs(__dj.Rec.cur.m)); ok('la musica suonata durante il salvataggio c\'è', held > 1.5, held);
   d = p.waitForEvent('download', { timeout: 15000 }).catch(() => null); await two(); d = await d; ok('la parte 2 si salva col suo nome', d && /-parte2\.wav$/.test(d.suggestedFilename()), d && d.suggestedFilename()); await idle();
 
+  // due registrazioni da salvare insieme, rimaste solo in memoria (disco pieno): la seconda aspetta il suo turno
+  await p.evaluate(() => { for (const part of [1, 2]) __dj.Rec.offer({ id: part, start: Date.now(), at: Date.now(), part, n: 1, bytes: 176400, sr: 44100, wav: true, ext: 'wav', type: 'audio/wav' }, [new Blob([new Uint8Array(176400)])], 0); });
+  const one = await p.locator('.rec-back').count(), names = []; for (let i = 0; i < 2; i++) { d = p.waitForEvent('download', { timeout: 5000 }).catch(() => null); await p.click('.rec-back.in [data-a=ok]', { timeout: 3000 }).catch(() => { }); d = await d; names.push(d && /-parte2/.test(d.suggestedFilename()) ? 2 : d ? 1 : 0); await p.waitForTimeout(500); }
+  ok('due registrazioni in sospeso: una proposta alla volta, si salvano tutte e due', one === 1 && names.join() === '1,2', names);
+
   // schermo acceso solo con la musica
   const wl = () => p.evaluate(() => window.__wl); ok('musica ferma: lo schermo può spegnersi', (await wl()) === 0);
   await p.evaluate(() => { Object.defineProperty(__dj.decks.A, 'playing', { value: true, writable: true, configurable: true }); }); await p.waitForTimeout(1300); ok('musica in onda: schermo acceso, una richiesta sola', (await wl()) === 1, await wl());

@@ -114,5 +114,11 @@ function rig(name, saved) {
     j.send(0xB0, 30, 127); ok('cuffia: volume dalla manopola', P.s.vol === 1, P.s.vol); }
   // --- scollegata ---
   { const j = rig('DDJ-FLX4'); await j.Midi.init(true); j.inp.state = 'disconnected'; j.acc.onstatechange(); ok('console staccata: avviso', j.log.some((x) => /scollegata/.test(x))); }
+  { const j = rig('DDJ-FLX4'); await j.Midi.init(true); const D = j.decks.A; j.send(0x90, 12, 127); const on = D.playing; j.inp.state = 'disconnected'; j.acc.onstatechange(); ok('console staccata col CUE premuto: il deck torna al cue', on && !D.playing && !D._midiCueHeld); }
+  { const j = rig('Console Strana'); await j.Midi.init(true); const L = []; j.env.Hands = { scratchStart: () => L.push('tocco'), scratchEnd: () => L.push('lascia'), roll: (d, on) => L.push(on ? 'roll' : 'fine roll') };
+    for (const [a, n] of [['touch', 40], ['roll', 41]]) { j.Midi.startLearn(a, 'A', 'x'); j.send(0x90, n, 127); j.send(0x90, n, 0); L.length = 0; }
+    j.send(0x90, 41, 127); j.send(0x90, 41, 0); j.send(0x90, 40, 127); j.inp.state = 'disconnected'; j.acc.onstatechange(); ok('console staccata col piatto toccato: il disco si lascia, e solo quello', L.join() === 'roll,fine roll,tocco,lascia', L.join()); }
+  { const j = rig('Console Strana'); await j.Midi.init(true); const D = j.decks.A; D.playing = true; D.rateNow = 1; j.Midi.startLearn('bendp', 'A', 'x'); j.send(0x90, 42, 127); j.send(0x90, 42, 0); D.rateNow = 1; D._nudgeBase = null;
+    j.send(0x90, 42, 127); const up = D.rate; j.inp.state = 'disconnected'; j.acc.onstatechange(); ok('console staccata mentre spingi il tempo: torna quello di prima', up > 1 && D.rate === 1, [up, D.rate]); }
   console.log(bad ? bad + ' prove fallite' : 'tutte a posto'); process.exit(bad ? 1 : 0);
 })();

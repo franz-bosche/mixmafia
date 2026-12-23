@@ -3925,6 +3925,20 @@ const SetHistory = {
   }
 };
 
+// ======================= Schermo acceso =======================
+// Con la musica in onda lo schermo non si spegne (nell'app per Windows ci pensa anche main.js). Trenta secondi di silenzio e torna normale.
+const Awake = {
+  lock: null, on: 0, wait: 0,
+  tick() {
+    const now = performance.now(); if (!Hold.on && (decks.A.playing || decks.B.playing)) this.on = now;
+    const want = this.on > 0 && now - this.on < 30000;
+    if (!want) { if (this.lock) { this.lock.release().catch(() => { }); this.lock = null; } return; }
+    if (this.lock || document.hidden || now < this.wait || !navigator.wakeLock) return;
+    this.wait = now + 10000; // se il browser dice di no si riprova con calma
+    navigator.wakeLock.request('screen').then((l) => { this.lock = l; l.onrelease = () => { if (this.lock === l) { this.lock = null; this.wait = 0; } }; }, () => { });
+  }
+};
+
 // ======================= Bind generale =======================
 let decks = {};
 function init() {
@@ -3964,6 +3978,9 @@ function init() {
     if (items.length && items[0].webkitGetAsEntry) { const entries = items.map(i => i.webkitGetAsEntry()); for (const en of entries) await walk(en); addFiles(files, { dirs }); }
     else addFiles(e.dataTransfer.files);
   });
+  // file lasciati fuori dalla libreria e dai deck: senza questo il browser li apre al posto dell'app e la musica si ferma
+  document.addEventListener('dragover', (e) => { if (e.dataTransfer && e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+  document.addEventListener('drop', (e) => { if (e.defaultPrevented || !e.dataTransfer || !e.dataTransfer.types.includes('Files')) return; e.preventDefault(); toast('Trascina i brani sulla libreria o su un deck'); });
   $('#libBody').addEventListener('dragstart', (e) => { const tr = e.target.closest('tr.trk'); if (tr) { e.dataTransfer.setData('text/x-track', tr.dataset.id); e.dataTransfer.effectAllowed = 'copy'; } });
   $('#libBody').addEventListener('click', (e) => {
     const tr = e.target.closest('tr.trk'); if (!tr) return; const t = byId(tr.dataset.id);
@@ -4053,7 +4070,7 @@ function init() {
   }
   document.addEventListener('input', (e) => { if (e.target && e.target.type === 'range') rangeFills(); });
   // storico e rientro del tempo vanno avanti anche con la finestra ridotta a icona (lì il disegno si ferma)
-  setInterval(() => { try { SetHistory.tick(); TempoHome.tick(); } catch (e) { } }, 500);
+  setInterval(() => { try { SetHistory.tick(); TempoHome.tick(); Awake.tick(); } catch (e) { } }, 500);
   let frame = 0, lastT = 0, lastErr = '';
   // la prossima chiamata si prenota subito: un errore in un disegno non deve fermare per sempre tutta l'interfaccia
   const loop = (t) => {
@@ -4077,7 +4094,7 @@ function init() {
   };
   document.addEventListener('click', () => requestAnimationFrame(() => SegInd.tick()));
   requestAnimationFrame(loop);
-  window.__dj = { Smart, Same, Phones, Votes, VoteUI, SetPath, Levels, MasterWave, SongFx, FxPop, Analyzer, Parts, withParts, Rec, get outBus() { return outBus; }, Hands, Cover, Hold, Guard, CutWatch, Usb, RekordboxPdb, SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Stems, VoiceDB, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
+  window.__dj = { Awake, Smart, Same, Phones, Votes, VoteUI, SetPath, Levels, MasterWave, SongFx, FxPop, Analyzer, Parts, withParts, Rec, get outBus() { return outBus; }, Hands, Cover, Hold, Guard, CutWatch, Usb, RekordboxPdb, SetHistory, EngineDJ, SQLiteRO, DJImport, Settings, SetMemory, Coach, SegInd, get ctx() { return ctx; }, Stems, VoiceDB, Midi, Playlists, Rekordbox, setLibView,  decks, lib, Automix, Mashup, addFiles, compat, bestTempoRatio, keyRelation };
 }
 let focusDeck = null;
 function setFocusDeck(d) { focusDeck = d; for (const x of [decks.A, decks.B]) x.el.classList.toggle('focus', x === d); }

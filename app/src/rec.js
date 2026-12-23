@@ -18,7 +18,7 @@ const Rec = {
     }
   });`,
   MAX: 3.9e9,               // un WAV non può superare 4 GB: oltre (circa 6 ore) si continua in un secondo file
-  cur: null, busy: false, armed: 0, ui: null, _wk: null, _db: null,
+  cur: null, busy: false, armed: 0, ui: null, line: [], _wk: null, _db: null,
   // ---------- archivio su disco, separato da quello della libreria ----------
   db() {
     return this._db || (this._db = new Promise((res) => {
@@ -88,7 +88,7 @@ const Rec = {
   push(R, data, size) {
     R.buf.push(data); R.held += size; R.m.bytes += size; R.m.at = Date.now();
     if (R.held >= (R.m.wav ? R.m.sr * 8 : 60000)) this.write(R);
-    if (R.m.wav && R.m.bytes > this.MAX && this.cur === R && !this.busy) { const p = R.m.part + 1; this.stop().then(() => this.start(p)); }
+    if (R.m.wav && R.m.bytes > this.MAX && this.cur === R && !this.busy) this.stop(R.m.part + 1);
   },
   write(R) {
     if (!R.buf.length) return R.chain;
@@ -102,25 +102,34 @@ const Rec = {
       console.warn('Registrazione in memoria:', e); R.ram = [b]; R.from = n; toast('Il disco non accetta altri dati: ferma e salva la registrazione appena puoi', 8000);
     });
   },
-  async stop() {
+  // next: numero della parte dopo. Riparte subito, prima di consegnare il file: aspettando il salvataggio si perdeva musica
+  async stop(next) {
     const R = this.cur; if (!R || this.busy) return; this.busy = true; this.armed = 0;
-    clearInterval(this.ui); await R.end(); this.write(R); await R.chain;
+    clearInterval(this.ui);
+    try { await R.end(); } catch (e) { console.warn('Registrazione, chiusura:', e); } // si salva comunque quello che c'è
+    this.write(R); await R.chain;
     this.cur = null; const name = this.fname(R.m); SetHistory.recStop(name); this.paint(); const filed = Motion.recOut(R, this.secs(R.m));
-    let ok = false; try { ok = await this.save(R.m, R.ram, R.from); } finally { this.busy = false; filed(ok); }
+    this.busy = false; if (next) await this.start(next); else this.busy = true;
+    let ok = false; try { ok = await this.save(R.m, R.ram, R.from); } finally { if (!next) this.busy = false; filed(ok); }
   },
   async file(m, ram, from) {
     let parts = [];
     const lim = ram ? from : Infinity;
-    if (lim > 0) { try { parts = (await this.tx('dati', 'readonly', (t) => t.objectStore('dati').getAll(IDBKeyRange.bound([m.id, 0], [m.id, lim], false, true)))) || []; } catch (e) { } }
+    if (lim > 0) { try { parts = (await this.tx('dati', 'readonly', (t) => t.objectStore('dati').getAll(IDBKeyRange.bound([m.id, 0], [m.id, lim], false, true)))) || []; } catch (e) { if (!ram) throw e; console.warn('Registrazione, lettura:', e); m.torn = true; } }
     if (ram) parts = parts.concat(ram);
     const bytes = parts.reduce((a, b) => a + b.size, 0);
     return new Blob(m.wav ? [this.header(bytes, m.sr), ...parts] : parts, { type: m.type });
   },
   async save(m, ram, from) {
-    const f = await this.file(m, ram, from); if (f.size <= 44) { toast('La registrazione è vuota'); this.del(m.id); return false; }
+    let f; try { f = await this.file(m, ram, from); } catch (e) {
+      // lettura non riuscita: sul disco c'è ancora, non si cancella niente
+      console.warn('Registrazione, lettura:', e); toast('Non riesco a leggere la registrazione, ma è ancora sul disco. Riprova tra poco.', 8000); this.offer(m); return false;
+    }
+    if (f.size <= 44) { toast('La registrazione è vuota'); this.del(m.id); return false; }
     const ok = await saveFile(this.fname(m), f, 'Mix salvato');
     // la copia su disco si toglie al prossimo avvio: finché il file si sta scaricando serve ancora
-    if (ok) await this.tx('info', 'readwrite', (t) => t.objectStore('info').put({ ...m, saved: true }, m.id)).catch(() => { });
+    if (ok && m.torn) toast('Ho salvato solo l\'ultima parte: il resto è ancora sul disco e te lo ripropongo alla prossima apertura', 8000);
+    else if (ok) await this.tx('info', 'readwrite', (t) => t.objectStore('info').put({ ...m, saved: true }, m.id)).catch(() => { });
     if (!ok) this.offer(m, ram, from);
     return ok;
   },
@@ -134,11 +143,11 @@ const Rec = {
   },
   async recoverOne(m) { const x = await this.info(m.id).catch(() => null); if (x && !x.saved && x.at === m.at) this.offer(x); },
   offer(m, ram, from) {
-    if ($('.rec-back')) return; // una alla volta: le altre al prossimo avvio
+    if ($('.rec-back')) { this.line.push([m, ram, from]); return; } // una alla volta, le altre in fila: quelle rimaste in memoria al prossimo avvio non ci sarebbero più
     const el = document.createElement('div'); el.className = 'bb-ask rec-back';
     const d = new Date(m.start), when = d.toLocaleDateString('it-IT', { day: 'numeric', month: 'long' }) + ', ' + d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
     el.innerHTML = `<div class="bb-askt"><b>Registrazione recuperata</b><span>${when} · ${SetHistory.ts(this.secs(m))}</span></div><button data-a="no">Elimina</button><button class="primary" data-a="ok">Salva</button>`;
-    const shut = () => { el.classList.remove('in'); setTimeout(() => el.remove(), 300); };
+    const shut = () => { el.classList.remove('in'); setTimeout(() => { el.remove(); const x = this.line.shift(); if (x) this.offer(...x); }, 300); };
     el.onclick = async (e) => {
       const b = e.target.closest('[data-a]'); if (!b) return;
       if (b.dataset.a === 'ok') { shut(); setTimeout(() => this.save(m, ram, from), 320); return; }

@@ -86,12 +86,12 @@ const Midi = {
       seen.add(inp.id);
       if (this.inputs.has(inp.id)) continue;
       const preset = this.findPreset(inp.name);
-      const info = { input: inp, name: inp.name, preset, out: null, led: new Map(), echo: new Map() };
+      const info = { input: inp, name: inp.name, preset, out: null, led: new Map(), echo: new Map(), held: new Map() };
       this.inputs.set(inp.id, info);
       inp.onmidimessage = (e) => this.onMsg(info, e.data);
       if (announce !== false) toast(preset ? `Console collegata: ${preset.name}. Mappata in automatico.` : `Console collegata: ${inp.name}. Non la conosco ancora: apri Collega, poi Console MIDI, e premi "Configura passo per passo".`, 5000);
     }
-    for (const id of [...this.inputs.keys()]) if (!seen.has(id)) { const i = this.inputs.get(id); this.inputs.delete(id); toast('Console scollegata: ' + i.name); }
+    for (const id of [...this.inputs.keys()]) if (!seen.has(id)) { const i = this.inputs.get(id); this.inputs.delete(id); this.letGo(i); toast('Console scollegata: ' + i.name); }
     // uscita con lo stesso nome: serve per le luci
     const outs = [...(this.access.outputs ? this.access.outputs.values() : [])].filter(o => o.state !== 'disconnected');
     for (const i of this.inputs.values()) { i.noteMap = null; const o = outs.find(x => x.name === i.name) || null; if (o !== i.out) { i.out = o; i.led.clear(); } }
@@ -150,6 +150,12 @@ const Midi = {
     }
     return null;
   },
+  // cavo staccato con un comando ancora premuto: il rilascio non arriverà più, lo si fa qui (piatto, roll, effetto e CUE non restano appesi)
+  letGo(info) { for (const [k, m] of info.held) { info.held.delete(k); try { this.release(m.a, m.d); } catch (e) { console.warn('Console, rilascio:', e); } } },
+  release(a, d) {
+    if (a === 'touch') Hands.scratchEnd(d); else if (a === 'roll') Hands.roll(d, false); else if (a === 'fxon') Hands.fxUp(d);
+    else if (a === 'cue' && d._midiCueHeld) { d._midiCueHeld = false; if (d.playing) d.pause(); d.pausedPos = d.cue; updateDeckUI(d); }
+  },
   onMsg(info, data) {
     let [st, no, v] = data; if (data.length < 3) v = 0;
     let type = st & 0xF0;
@@ -179,6 +185,7 @@ const Midi = {
     if (m.abs) return this.jogAbs(info, m, d, v);
     if (a === 'jog') return this.jog(d, this.rel(v, info.name + '|' + st + '|' + no), info);
     // comandi da tenere premuti: serve anche il rilascio
+    if (a === 'touch' || a === 'roll' || a === 'fxon' || a === 'cue') { const k = st * 256 + no; if (v > 0) info.held.set(k, { a, d }); else info.held.delete(k); }
     if (a === 'touch') { if (v > 0) Hands.scratchStart(d); else Hands.scratchEnd(d); return; }
     if (a === 'roll') return Hands.roll(d, v > 0);
     if (a === 'fxon') return v > 0 ? Hands.fxDown(d) : Hands.fxUp(d);
@@ -188,7 +195,7 @@ const Midi = {
       if (a === 'fxsel') Hands.setFx(d, h.fx.sel + k); else if (a === 'loopsel') Hands.setLoopLen(d, type === 0xB0 ? h.loop + k : (h.loop + 1) % HAND_LOOPS.length); else Hands.setRoll(d, type === 0xB0 ? h.roll + k : (h.roll + 1) % HAND_ROLLS.length); return;
     }
     if (v === 0) { // rilascio (anche dei tasti che mandano CC)
-      if (a === 'cue' && d._midiCueHeld) { d._midiCueHeld = false; if (d.playing) d.pause(); d.pausedPos = d.cue; updateDeckUI(d); }
+      if (a === 'cue') this.release(a, d);
       return;
     }
     switch (a) {

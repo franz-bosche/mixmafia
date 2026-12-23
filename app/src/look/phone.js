@@ -1,0 +1,150 @@
+// ======================= MixMafia suonata dal telefono (in orizzontale) =======================
+// Inserito da build.js dentro app.js, prima di init(). Stessa app, stessi comandi e stesso motore: qui si dispongono per le dita.
+// Si accende solo su telefono (schermo piccolo e tocco) oppure con ?telefono nell'indirizzo. Sul computer non cambia nulla.
+// Tutto l'aspetto è in look/phone.css, sotto html.phone.
+const Phone = {
+  on: /[?&]telefono\b/.test(location.search) || (Math.min(screen.width, screen.height) < 760 && matchMedia('(pointer:coarse)').matches),
+  view: 'mix', want: false, back: false, lock: null,
+  I: {
+    mix: '<circle cx="12" cy="12" r="8.6"/><circle cx="12" cy="12" r="2.6"/><path d="M12 6.4a5.6 5.6 0 0 1 5.6 5.6"/>',
+    lib: '<path d="M4 6h10M4 11h10M4 16h6"/><path d="M15 18.5V9.5l5-1.2v8.4"/><circle cx="13.3" cy="18.4" r="1.8"/><circle cx="18.3" cy="16.7" r="1.8"/>',
+    auto: '<path d="M12 4v16M18.9 8 5.1 16M18.9 16 5.1 8" stroke-width="3.4"/>',
+    more: '<path d="M4 8h8M18 8h2M4 16h2M12 16h8"/><circle cx="15" cy="8" r="2.6"/><circle cx="9" cy="16" r="2.6"/>',
+    full: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>'
+  },
+  svg(k) { return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${this.I[k]}</svg>`; },
+  // prima di init(): il telefono ha meno memoria e meno core liberi
+  early() {
+    if (!this.on) return;
+    document.documentElement.classList.add('phone'); document.documentElement.dataset.ph = 'mix';
+    $('meta[name=viewport]').content = 'width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no';
+    Analyzer.max = Math.min(Analyzer.max, 2);
+  },
+  init() {
+    if (!this.on) return;
+    this.rail(); this.deck(decks.A); this.deck(decks.B); this.strip(); this.mixer(); this.automix(); this.taps(); this.start();
+    const base = showTab; showTab = (n) => { base(n); this.go(n === 'automix' ? 'auto' : 'more'); };
+    $('.master').title = 'Volume generale'; $('header .spacer').after($('.master'));
+    addEventListener('contextmenu', (e) => { if (!e.target.closest('input[type=text],input[type=search]')) e.preventDefault(); });
+    document.addEventListener('visibilitychange', () => this.awake());
+    document.addEventListener('fullscreenchange', () => this.fsChange());
+    // la scelta dei file fa uscire dallo schermo intero: al primo tocco dopo si rientra
+    for (const id of ['#fileInput', '#folderInput', '#rbInput']) $(id).addEventListener('click', () => { this.back = this.back || this.want; });
+    addEventListener('pointerup', () => { if (this.back && !document.fullscreenElement) { this.back = false; this.full(); } }, true);
+    this.go('mix', true);
+  },
+  // ---- viste ----
+  rail() {
+    const n = this.nav = document.createElement('nav'); n.id = 'phNav'; n.setAttribute('aria-label', 'Viste');
+    n.innerHTML = [['mix', 'Suona'], ['lib', 'Libreria'], ['auto', 'Automix'], ['more', 'Altro'], ['full', 'Schermo intero']].map(([k, t]) => `<button data-v="${k}" title="${t}" aria-label="${t}">${this.svg(k)}</button>`).join('');
+    n.onclick = (e) => { const b = e.target.closest('button'), v = b && b.dataset.v; if (!v) return; if (v === 'full') this.full(); else if (v === 'auto') showTab('automix'); else if (v === 'more') showTab(this.tab || 'mashup'); else this.go(v); };
+    $('.app').prepend(n); n.querySelector('[data-v=full]').hidden = !document.documentElement.requestFullscreen;
+  },
+  go(v, force) {
+    if (v === 'more') { const b = $('.tabs button.on'); if (b) this.tab = b.dataset.tab; }
+    if (v === this.view && !force) return;
+    this.view = v; document.documentElement.dataset.ph = v;
+    for (const b of this.nav.children) { const on = b.dataset.v === v; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
+    if (v === 'mix') requestAnimationFrame(() => { decks.A.renderOverview(); decks.B.renderOverview(); });
+  },
+  // ---- deck: transport sempre a vista, sotto una riga sola che cambia (Cue, Loop, Effetti, Voce, Pitch) ----
+  deck(d) {
+    const el = d.el, q = (s) => el.querySelector(s), full = q('.full'), K = 'mmPhPg' + d.id;
+    const P = [['cue', 'Cue', ['.hot', '.jumps']], ['loop', 'Loop', ['.loopcar', '.rollcar']], ['fx', 'Effetti', ['.fxcar', '.hbeat', '.hamt']], ['stem', 'Voce', ['.trio']], ['pitch', 'Pitch', ['.dmain > .pitch']]];
+    const tabs = document.createElement('div'); tabs.className = 'ph-tabs'; tabs.setAttribute('role', 'tablist');
+    const show = (k) => { el.dataset.pg = k; for (const b of tabs.children) { b.classList.toggle('on', b.dataset.p === k); b.setAttribute('aria-selected', b.dataset.p === k); } try { localStorage[K] = k; } catch (e) { } };
+    tabs.innerHTML = P.map(([k, t]) => `<button role="tab" data-p="${k}">${t}</button>`).join(''); tabs.onclick = (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.p); };
+    const pages = P.map(([k, , list]) => { const pg = document.createElement('div'); pg.className = 'ph-pg'; pg.dataset.p = k; pg.append(...list.map(q)); return pg; });
+    full.append(tabs, ...pages); q('.row.cues').remove(); q('.row.hands').remove();
+    let k = 'cue'; try { k = localStorage[K]; } catch (e) { } show(P.some((x) => x[0] === k) ? k : 'cue');
+    // qui non c'è Maiusc+clic: gli hot cue si cancellano dalle regolazioni del deck
+    const row = document.createElement('div'); row.innerHTML = `<span>Cancella cue</span><span class="seg mini">${[1, 2, 3, 4].map((i) => `<button data-hc="${i - 1}">${i}</button>`).join('')}</span>`;
+    row.onclick = (e) => { const b = e.target.closest('[data-hc]'); if (b && d.hot[+b.dataset.hc] != null) { d.hotCue(+b.dataset.hc, true); toast('Hot cue ' + (+b.dataset.hc + 1) + ' cancellato'); } }; q('.dmore').append(row);
+    // pitch: il dito sposta il valore da dov'è, tre volte più fine del cursore
+    this.drag(q('.pitchSl'), q('.pitchSl'), (s, dx, dy, r) => { s.el.value = clamp(s.v + dx / r.width * 2 / 3, -1, 1); s.el.oninput(); }, () => q('.pitchSl').ondblclick());
+  },
+  // trascinamento relativo: toccare un cursore non lo fa mai saltare. Ogni dito ha il suo, quindi due mani insieme funzionano
+  drag(zone, el, move, dbl) {
+    let s = null, last = 0;
+    zone.addEventListener('pointerdown', (e) => {
+      if (s || e.button) return; e.preventDefault(); e.stopPropagation(); zone.setPointerCapture(e.pointerId);
+      if (dbl && e.timeStamp - last < 280) { last = 0; dbl(); return; } last = e.timeStamp;
+      s = { id: e.pointerId, x: e.clientX, y: e.clientY, el, v: +(el.dataset.v ?? el.value) }; zone.classList.add('held');
+    }, true);
+    zone.addEventListener('pointermove', (e) => { if (!s || e.pointerId !== s.id) return; e.stopPropagation(); if (Math.hypot(e.clientX - s.x, e.clientY - s.y) > 6) last = 0; move(s, e.clientX - s.x, e.clientY - s.y, el.getBoundingClientRect()); }, true);
+    const up = (e) => { if (s && e.pointerId === s.id) { s = null; zone.classList.remove('held'); } };
+    zone.addEventListener('pointerup', up); zone.addEventListener('pointercancel', up); zone.addEventListener('lostpointercapture', up);
+    // il cursore del browser non deve ricevere lo stesso tocco
+    zone.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  },
+  mixer() {
+    for (const ch of $$('.ch')) {
+      const id = ch.dataset.ch, f = ch.querySelector('.fader');
+      this.drag(ch.querySelector('.fd'), f, (s, dx, dy, r) => { f.value = clamp(s.v - dy / Math.max(60, r.height - 16), 0, 1); f.oninput(); });
+      for (const kw of ch.querySelectorAll('.kw')) {
+        const k = kw.querySelector('.knob'), min = +k.dataset.min, max = +k.dataset.max;
+        this.drag(kw, k, (s, dx, dy) => { const v = clamp(s.v - dy / 130 * (max - min), min, max); mixerSet(id, k.dataset.k, Math.abs(v) < 0.05 ? 0 : v); }, () => mixerSet(id, k.dataset.k, +k.dataset.def));
+      }
+    }
+    const x = $('#xfader'); this.drag($('.xfade'), x, (s, dx, dy, r) => setXfader(clamp(s.v + dx / Math.max(60, r.width - 20), 0, 1)));
+  },
+  // ---- onde: nelle altre viste diventano una riga sola, con play e tempo che resta ----
+  strip() {
+    this.tag = {};
+    for (const id of ['A', 'B']) {
+      const b = document.createElement('button'), d = decks[id]; b.className = 'ph-tag'; b.dataset.d = id; b.innerHTML = `<i>${id}</i><span></span>`;
+      b.onclick = () => { if (d.buffer) d.toggle(); }; $('#wave' + id).after(b); this.tag[id] = { b, t: b.lastChild };
+    }
+    $('#waves').append($('.mout'));
+    setInterval(() => this.tick(), 250);
+  },
+  tick() {
+    if (this.view === 'mix' || document.hidden) return;
+    for (const id of ['A', 'B']) {
+      const d = decks[id], g = this.tag[id], on = d.playing && !Hold.on, t = d.buffer ? '-' + fmtDur(Math.max(0, d.buffer.duration - d.pos)) : '';
+      if (g.v !== t) { g.v = t; g.t.textContent = t; } if (g.on !== on) { g.on = on; g.b.classList.toggle('on', on); g.b.setAttribute('aria-label', (on ? 'Pausa deck ' : 'Play deck ') + id); }
+    }
+  },
+  // Automix su due colonne: comandi a sinistra, coda a destra
+  automix() {
+    const T = $('#tab-automix'), l = document.createElement('div'), r = document.createElement('div'); l.className = 'ph-l'; r.className = 'ph-r';
+    let into = l; for (const n of [...T.childNodes]) { if (n.classList && n.classList.contains('am-qh')) into = r; into.append(n); } T.append(l, r);
+  },
+  // Con un dito già giù il browser non manda il "clic" del secondo: play sul deck B mentre si tiene il fader non partirebbe.
+  // Qui il clic lo facciamo noi: subito al tocco per ciò che va a tempo, al rilascio per il resto.
+  taps() {
+    const NOW = '.play,.cue,.sync,.pad,.bj,.ph-tag', OWN = '.nudge,.fxcar .hsel,.rollcar .hsel', held = new Map();
+    const fire = (b) => { b._tap = performance.now(); b.click(); };
+    document.addEventListener('pointerdown', (e) => {
+      if (e.pointerType !== 'touch') return; const b = e.target.closest('.console button,#phNav button,.ph-tag'); if (!b || b.disabled || b.matches(OWN)) return;
+      if (b.matches(NOW)) { resumeAudio(); fire(b); } else held.set(e.pointerId, b);
+    });
+    document.addEventListener('pointerup', (e) => {
+      const b = held.get(e.pointerId); if (!b) return; held.delete(e.pointerId);
+      const r = b.getBoundingClientRect(); if (e.clientX >= r.left - 8 && e.clientX <= r.right + 8 && e.clientY >= r.top - 8 && e.clientY <= r.bottom + 8) fire(b);
+    });
+    document.addEventListener('pointercancel', (e) => held.delete(e.pointerId));
+    // il clic vero che il browser manda dopo è un doppione
+    document.addEventListener('click', (e) => { if (!e.isTrusted || !e.detail) return; const b = e.target.closest('button'); if (b && b._tap && performance.now() - b._tap < 1200) { b._tap = 0; e.stopPropagation(); e.preventDefault(); } }, true);
+  },
+  // ---- schermo intero, orizzontale e sempre acceso ----
+  async full() {
+    this.want = true; const R = document.documentElement;
+    try { if (!document.fullscreenElement && R.requestFullscreen) await R.requestFullscreen({ navigationUI: 'hide' }); } catch (e) { }
+    try { await screen.orientation.lock('landscape'); } catch (e) { }
+    this.awake();
+  },
+  fsChange() { const on = !!document.fullscreenElement; document.documentElement.classList.toggle('ph-full', on); if (!on && !this.back) this.want = false; },
+  async awake() {
+    if (document.hidden || !navigator.wakeLock || (this.lock && !this.lock.released)) return;
+    try { this.lock = await navigator.wakeLock.request('screen'); } catch (e) { }
+  },
+  start() {
+    const ov = document.createElement('div'); ov.className = 'ph-start'; ov.setAttribute('role', 'dialog'); ov.setAttribute('aria-label', 'MixMafia');
+    ov.innerHTML = `<div class="ph-logo"><svg viewBox="62 204 388 104" aria-hidden="true"><defs><linearGradient id="phG" gradientUnits="userSpaceOnUse" x1="214" y1="214" x2="298" y2="298"><stop offset="0" stop-color="#3fa2ff"/><stop offset=".5" stop-color="#a78bfa"/><stop offset="1" stop-color="#ff7a3d"/></linearGradient></defs><path d="M82 302V210L130 256L178 210V302M334 302V210L382 256L430 210V302" fill="none" stroke="#fff" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/><path d="M256 214V298M292.4 235L219.6 277M292.4 277L219.6 235" stroke="url(#phG)" stroke-width="28" stroke-linecap="round"/></svg></div><h1>Suona dal telefono</h1><button class="primary">Inizia</button><p>Per comandare il computer inquadra il QR nella sua scheda Collega.</p>`;
+    ov.querySelector('button').onclick = () => { resumeAudio(); ov.remove(); this.full(); };
+    const turn = document.createElement('div'); turn.className = 'ph-turn'; turn.innerHTML = '<svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="20" width="48" height="26" rx="5"/><path d="M49 30v6"/></svg><b>Gira il telefono</b>';
+    document.body.append(ov, turn);
+  }
+};
+Phone.early();

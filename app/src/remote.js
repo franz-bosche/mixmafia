@@ -318,22 +318,8 @@ const Connect = {
   },
 };
 
-// ---------- da telefono: il set si fa dal computer, qui c'è il telecomando ----------
-function mobileGate() {
-  const small = Math.min(screen.width, screen.height) < 760 && matchMedia('(pointer:coarse)').matches;
-  if (!small || sessionStorage.getItem('mmMobileOk')) return;
-  const ov = document.createElement('div'); ov.className = 'mm-mobile';
-  ov.innerHTML = `<div class="mm-mbox"><div class="mm-mlogo">${$('header .logo') ? $('header .logo').innerHTML : ''}</div>
-    <h1>Il set si fa dal computer</h1>
-    <p>MixMafia ha bisogno di uno schermo grande, delle tue cartelle di musica e di una buona scheda audio. Dal telefono puoi però comandare il set.</p>
-    <div class="mm-msteps"><div><b>1</b><span>Apri MixMafia sul computer</span></div><div><b>2</b><span>Scheda <i>Collega</i> → Attiva il telecomando</span></div><div><b>3</b><span>Inquadra il QR con questo telefono</span></div></div>
-    <button class="primary" data-m="ok">Apri comunque</button></div>`;
-  ov.querySelector('[data-m="ok"]').onclick = () => { sessionStorage.setItem('mmMobileOk', '1'); ov.remove(); };
-  document.body.appendChild(ov);
-}
-
 queueMicrotask(() => {
-  Connect.init(); Remote.init(); mobileGate();
+  Connect.init(); Remote.init();
   document.addEventListener('mm:profile', () => Profile.settle()); Profile.settle();
   if (window.__dj) Object.assign(window.__dj, { Remote, Connect, Profile });
 });

@@ -36,7 +36,7 @@ try:
     go('mix'); click('#deckA .play'); click('#deckB .play'); time.sleep(3); shot('suona')
     r = js('const d=__dj.decks;return [d.A.playing&&d.B.playing,Math.min(d.A.pos,d.B.pos),__dj.outBus.context.state]'); ok(r[0] and r[1] > 1 and r[2] == 'running', f'suonano tutti e due {r}')
     c = js('const r=document.querySelector(".mixer").getBoundingClientRect();return r.left+r.width/2-innerWidth/2'); ok(abs(c) <= 1, 'mixer al centro')
-    for k, q in [('hp', '#hpBar .hp-box'), ('auto', '#amToggle'), ('fx', '#fxGrid'), ('mashup', '#mashList'), ('requests', '#tab-requests'), ('connect', '#tab-connect'), ('backup', '#settings'), ('acc', '#settings'), ('help', '#settings'), ('set', '#settings'), ('hist', '#history')]:
+    for k, q in [('hp', '#hpBar .hp-box'), ('auto', '#amToggle'), ('fx', '#fxGrid'), ('mashup', '#mashList'), ('requests', '#tab-requests'), ('connect', '#tab-connect'), ('set', '#settings')]:
         go(k); shot(k); ok(js(f'const e=document.querySelector("{q}"),r=e&&e.getBoundingClientRect();return !!r&&r.width>50&&r.height>20'), 'menu: ' + k)
         js("for(const o of document.querySelectorAll('.overlay:not([hidden])'))o.querySelector('.xclose').click()")
     go('auto'); click('#amToggle'); time.sleep(2); ok(js('return __dj.Automix.on'), 'Automix parte'); e = js('return __e'); ok(not e, f'nessun errore {e}'); call('DELETE', S)

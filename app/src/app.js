@@ -2909,7 +2909,7 @@ function setMult(d, f) {
 }
 function updateDeckUI(d) {
   const el = d.el, t = d.track;
-  { const ti = el.querySelector('.title'), ar = el.querySelector('.artist'), tt = t ? t.title : '—', at = t ? (t.artist || t.name) : 'Trascina un brano qui';
+  { const ti = el.querySelector('.title'), ar = el.querySelector('.artist'), tt = t ? t.title : Phone.on ? 'Scegli un brano' : '—', at = t ? (t.artist || t.name) : Phone.on ? 'Tocca il disco' : 'Trascina un brano qui';
     if (ti.textContent !== tt) { ti.textContent = tt; if (t) { ti.classList.remove('swap'); ar.classList.remove('swap'); void ti.offsetWidth; ti.classList.add('swap'); ar.classList.add('swap'); } }
     if (ar.textContent !== at) ar.textContent = at; }
   const on = d.playing && !Hold.on;
@@ -3430,7 +3430,7 @@ function drawZoom(d, cv) {
   const W = cw, H = ch, g = cv._g || (cv._g = cv.getContext('2d'));
   g.clearRect(0, 0, W, H);
   const col = WAVE_PAL[d.id][1];
-  if (!d.buffer) { g.fillStyle = '#848b9b'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Deck ' + d.id + ': vuoto', 12, H / 2 + 4); return; }
+  if (!d.buffer) { if (Phone.on) return; g.fillStyle = '#848b9b'; g.font = `${12 * devicePixelRatio}px sans-serif`; g.fillText('Deck ' + d.id + ': vuoto', 12, H / 2 + 4); return; }
   const p = d.pos, span = zoomSec * d.rate, t0 = p - span / 2, pxPerSec = W / span;
   if (d.a && d.a.wave) {
     // la forma d'onda si disegna una volta sola a pezzi (tile) e poi si sposta: sui PC lenti ridisegnare migliaia

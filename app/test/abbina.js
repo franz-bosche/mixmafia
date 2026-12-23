@@ -4,7 +4,7 @@ const puppeteer = require('puppeteer-core'); const path = require('path');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let bad = 0; const ok = (n, c, x = '') => { console.log(c ? 'OK' : 'NO', n, x); if (!c) bad++; };
 (async () => {
-  const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', userDataDir: '/tmp/mmabb' + Date.now(), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'], defaultViewport: { width: 1440, height: 900 } });
+  const b = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', userDataDir: require('path').join(require('os').tmpdir(), 'mmabb' + Date.now()), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'], defaultViewport: { width: 1440, height: 900 } });
   const p = await b.newPage(); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto('file://' + path.resolve(__dirname, '../dist/index.html'));
   await (await p.$('#fileInput')).uploadFile(...[0, 1].map(i => path.resolve(__dirname, `t${i}.wav`)));

@@ -4,7 +4,7 @@ const puppeteer = require('puppeteer-core'); const path = require('path'); const
 const sleep = ms => new Promise(r => setTimeout(r, ms)); const DIR = process.argv[2] || '/tmp/sim';
 let bad = 0; const ok = (n, c, x) => { if (!c) bad++; console.log((c ? 'OK   ' : 'FAIL ') + n + (x != null ? ' · ' + (typeof x === 'string' ? x : JSON.stringify(x)) : '')); };
 (async () => {
-  const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', headless: 'new', userDataDir: '/tmp/mmsp' + Date.now(), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+  const b = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', userDataDir: require('path').join(require('os').tmpdir(), 'mmsp' + Date.now()), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
   const p = await b.newPage(); await p.setViewport({ width: 1500, height: 950 });
   const errs = []; p.on('pageerror', e => errs.push(e.message));
   // volume vero in uscita, con l'ora dell'orologio della pagina

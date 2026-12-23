@@ -559,8 +559,12 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
       }
       return c;
     }
+    let dirty = true;
+    addEventListener('resize', () => { dirty = true; });
     function fit() {
-      cv = $('#smoke'); const a = $('#now .ast'); if (!cv || !a) return false;
+      const nextCv = $('#smoke'), a = $('#now .ast'); if (!nextCv || !a) return false;
+      if (!dirty && nextCv === cv && g && box && sprites && glow) return true;
+      cv = nextCv; dirty = false;
       const d = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight, W = Math.round(w * d), H = Math.round(h * d);
       if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; edge = []; }
       g = cv.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0);

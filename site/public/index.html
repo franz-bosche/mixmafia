@@ -5,11 +5,11 @@
 <meta name="description" content="Analizza BPM, tonalità e frasi dei tuoi brani, mixa da solo entrando sul drop, impara come mixi tu e fa chiedere le canzoni al pubblico con un QR. Nel browser o su Windows, con la tua console.">
 <link rel="icon" href="/logo.svg">
 <link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" as="image" href="/img/vinile-1600.webp" imagesrcset="/img/vinile-1600.webp 1600w, /img/vinile-2560.webp 2560w" imagesizes="max(100vw, 1500px)" media="(min-width: 901px)" fetchpriority="high">
+<link rel="preload" as="image" href="/img/vinile-1600.webp" media="(min-width: 901px)" fetchpriority="high">
 <meta property="og:title" content="MixMafia, software DJ"><meta property="og:description" content="Analizza i tuoi brani, entra sul drop al momento giusto e impara come mixi tu."><meta property="og:image" content="https://mixmafia.vercel.app/img/anteprima.jpg"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/landing.css">
 <link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#050608"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-<script src="/pwa.js" defer></script><script src="/landing.js" defer></script><script src="/prova.js" defer></script><script src="/cookie.js" defer></script>
+<script src="/pwa.js" defer></script><script src="/prova.js" defer></script><script src="/cookie.js" defer></script>
 </head><body class="landing home">
 <a class="skip" href="#contenuto">Vai al contenuto</a>
 <header class="top wrap">
@@ -27,9 +27,8 @@
     <div class="disc-pic" data-keep>
       <picture>
         <source media="(max-width: 900px)" srcset="/img/vinile-telefono.webp" width="1170" height="1500">
-        <img src="/img/vinile-1600.webp" srcset="/img/vinile-1600.webp 1600w, /img/vinile-2560.webp 2560w" sizes="max(100vw, 1500px)" width="2560" height="1440" fetchpriority="high" alt="Un vinile al buio, illuminato di blu da un lato e di arancio dall'altro. Al centro gira l'asterisco di MixMafia in metallo.">
+        <img src="/img/vinile-1600.webp" width="1600" height="900" fetchpriority="high" decoding="async" alt="Un vinile al buio, illuminato di blu da un lato e di arancio dall'altro. Al centro l'asterisco di MixMafia in metallo.">
       </picture>
-      <video class="disc-spin" muted loop playsinline preload="none" aria-hidden="true" data-src="/img/asterisco"></video>
     </div>
     <div class="wrap hero-copy">
       <h1 class="display desc">Il software DJ che studia i tuoi brani e mixa con il tuo stile<i class="dot">.</i></h1>

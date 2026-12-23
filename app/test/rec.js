@@ -27,7 +27,9 @@ const stop = async (p) => { const d = p.waitForEvent('download'); await p.click(
   r = wav(await stop(p)); ok('disco pieno a metà: file comunque intero', r.sec > 7 && r.jump < 0.001, r); await p.evaluate(() => { __dj.Rec.tx = window.__tx; });
   // chiusura improvvisa
   await p.waitForTimeout(300); await p.click('#rec'); await p.waitForTimeout(6500); ok('nessun errore', !p.errs.length, p.errs);
-  const pid = require('child_process').execSync(`pgrep -f -- "--user-data-dir=${dir}" | head -1`).toString().trim(); process.kill(+pid, 'SIGKILL'); await p.waitForTimeout(500).catch(() => { }); await c.close().catch(() => { });
+  // il processo principale del browser: è quello senza --type
+  const find = process.platform === 'win32' ? `powershell -NoProfile -Command "(Get-CimInstance Win32_Process -Filter \\"Name like 'chrom%'\\" | Where-Object { $_.CommandLine -like '*${path.basename(dir)}*' -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1).ProcessId"` : `pgrep -f -- "--user-data-dir=${dir}" | head -1`;
+  const pid = require('child_process').execSync(find).toString().trim(); process.kill(+pid, 'SIGKILL'); await p.waitForTimeout(500).catch(() => { }); await c.close().catch(() => { });
   fs.rmSync(path.join(dir, 'SingletonLock'), { force: true });
   [c, p] = await launch(); const t0 = Date.now(); await p.waitForSelector('.rec-back.in', { timeout: 25000 }); console.log('     proposta dopo', Math.round((Date.now() - t0) / 1000), 's:', await p.textContent('.rec-back .bb-askt'));
   await p.waitForTimeout(500); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });

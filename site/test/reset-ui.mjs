@@ -5,12 +5,13 @@ const OUT=fileURLToPath(new URL('../../out',import.meta.url)),TMP=os.tmpdir(),no
 let B='http://x';
 const user={id:'u1',aud:'authenticated',email:'dj@esempio.it',app_metadata:{provider:'email'},user_metadata:{}};
 const b64=o=>Buffer.from(JSON.stringify(o)).toString('base64url'),jwt=b64({alg:'HS256',typ:'JWT'})+'.'+b64({sub:'u1',exp:now+3600,aud:'authenticated'})+'.c2ln';
-const st={recover:[],put:[],recoverStatus:200,putErr:null,userOk:true};
+const st={recover:[],put:[],recoverStatus:200,putErr:null,userOk:true,login:[{},404]};
 const T={'.html':'text/html','.js':'text/javascript','.css':'text/css','.svg':'image/svg+xml','.woff2':'font/woff2','.png':'image/png'};
 const srv=http.createServer(async(q,r)=>{let b='';for await(const c of q)b+=c;const u=new URL(q.url,B),j=b?JSON.parse(b):{};
  const send=(o,s=200)=>{r.writeHead(s,{'content-type':'application/json'});r.end(JSON.stringify(o))};
  if(u.pathname==='/auth/v1/recover'){st.recover.push({...j,to:u.searchParams.get('redirect_to')});return send(st.recoverStatus===200?{}:{error_code:'over_email_send_rate_limit',msg:'x'},st.recoverStatus)}
  if(u.pathname==='/auth/v1/user'){if(!st.userOk)return send({error_code:'bad_jwt',msg:'x'},403);if(q.method==='PUT'){st.put.push(j);if(st.putErr)return send(...st.putErr)}return send(user)}
+ if(u.pathname==='/auth/v1/token')return st.login==='giù'?r.destroy():send(...st.login);
  if(u.pathname==='/api/config')return send({supabaseUrl:B,supabaseAnonKey:'k'});
  if(u.pathname.startsWith('/api/'))return send({plan:'free',status:'none',trialUsed:true,name:'DJ',avatar:'data:image/gif;base64,R0lGODlhAQABAAAAACw='});
  let f=path.join(OUT,u.pathname);if(!path.extname(f)&&fs.existsSync(f+'.html'))f+='.html';
@@ -26,6 +27,9 @@ let p=await open();await p.fill('#email','dj@esempio.it');await p.click('#forgot
 ok(await text(p,'#authMsg',/riceverai un link/),'richiesta inviata');
 ok(st.recover[0]?.email==='dj@esempio.it'&&!st.recover[0].code_challenge&&st.recover[0].to===B+'/account','il link vale anche su un altro dispositivo',JSON.stringify(st.recover));
 st.recoverStatus=429;await p.click('#forgot');ok(await text(p,'#authMsg',/Aspetta qualche minuto/),'troppe richieste: lo dice');
+
+await p.fill('#pw','una-password-1');
+for(const [l,re,m] of [[[{error_code:'invalid_credentials',msg:'Invalid login credentials'},400],/non corretti/,'password sbagliata'],[[{error_code:'email_not_confirmed',msg:'Email not confirmed'},400],/confermare l.email/,'email da confermare'],[[{error_code:'over_request_rate_limit',msg:'x'},429],/Troppi tentativi/,'troppi tentativi'],['giù',/Controlla la connessione/,'senza rete'],[[{error_code:'boh',msg:'Database error querying schema'},500],/Riprova tra poco/,'errore sconosciuto']]){st.login=l;await p.click('#authBtn');ok(await text(p,'#authMsg',re),'accesso, '+m+': in italiano',await p.textContent('#authMsg'))}st.login=[{},404];
 
 p=await open(LINK);
 ok(await p.isVisible('#newPw')&&await p.isHidden('#me')&&await p.isHidden('#auth'),'il link apre il campo della nuova password');

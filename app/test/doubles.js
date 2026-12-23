@@ -3,7 +3,7 @@
 const puppeteer = require('puppeteer-core'); const path = require('path'); const fs = require('fs');
 const DIR = process.argv[2] || '/tmp/sim'; let bad = 0; const ok = (c, m, x) => { if (!c) bad++; console.log(c ? 'ok  ' : 'NO  ', m, x === undefined ? '' : JSON.stringify(x)); };
 (async () => {
-  const b = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', userDataDir: '/tmp/mmdb' + Date.now(), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+  const b = await puppeteer.launch({ executablePath: process.env.CHROME || '/usr/bin/google-chrome', headless: 'new', userDataDir: require('path').join(require('os').tmpdir(), 'mmdb' + Date.now()), args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
   const p = await b.newPage(); await p.setViewport({ width: 1440, height: 1000 }); const errs = []; p.on('pageerror', e => errs.push(e.message));
   await p.goto('file://' + path.resolve(__dirname, '../dist/index.html')); const E = (f, ...a) => p.evaluate(f, ...a);
 

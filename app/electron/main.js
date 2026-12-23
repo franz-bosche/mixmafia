@@ -1,6 +1,7 @@
 // Guscio desktop: apre la web app in una finestra nativa (Windows / macOS / Linux).
-const { app, BrowserWindow, session, shell, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, session, shell, ipcMain, dialog, powerSaveBlocker } = require('electron');
 const path = require('path');
+const { fileURLToPath } = require('url');
 const fs = require('fs');
 const os = require('os');
 const SITE_HOSTS = ['mixmafia.vercel.app'];
@@ -8,7 +9,16 @@ const SITE_HOSTS = ['mixmafia.vercel.app'];
 let autoUpdater = null;
 try { ({ autoUpdater } = require('electron-updater')); } catch { /* in sviluppo senza dipendenze */ }
 let mainWin = null;
-const isLocal = (wc) => !!wc && wc.getURL().startsWith('file:');
+// La pagina dell'app è una sola: gli altri file del computer (per esempio un brano lasciato cadere fuori dalla libreria) non prendono il suo posto
+const PAGE = path.join(__dirname, 'index.html');
+function isPage(url) {
+  try { const u = new URL(url); u.hash = u.search = ''; const p = path.normalize(fileURLToPath(u)); return process.platform === 'win32' ? p.toLowerCase() === PAGE.toLowerCase() : p === PAGE; } catch { return false; }
+}
+const isLocal = (wc) => !!wc && isPage(wc.getURL());
+// Una sola MixMafia aperta: la seconda troverebbe la libreria occupata e la mostrerebbe vuota. Si porta davanti quella che c'è già
+const first = app.requestSingleInstanceLock();
+if (!first) app.quit();
+app.on('second-instance', () => { if (!mainWin || mainWin.isDestroyed()) return; if (mainWin.isMinimized()) mainWin.restore(); mainWin.focus(); });
 function createWindow() {
   const win = mainWin = new BrowserWindow({
     width: 1500, height: 950, minWidth: 1100, minHeight: 720, backgroundColor: '#0b0d12',
@@ -17,7 +27,19 @@ function createWindow() {
   });
   win.on('closed', () => { if (mainWin === win) mainWin = null; });
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('file:')) e.preventDefault();
+    if (!isPage(url)) e.preventDefault();
+  });
+  // la pagina si è chiusa per un errore: si riapre da sola invece di restare bianca (una registrazione in corso si recupera all'apertura)
+  let gone = 0;
+  win.webContents.on('render-process-gone', async (e, d) => {
+    if (d.reason === 'clean-exit' || win.isDestroyed()) return;
+    console.error('pagina chiusa', d.reason, d.exitCode);
+    const again = Date.now() - gone < 60e3; gone = Date.now();
+    if (again) {
+      const { response } = await dialog.showMessageBox(win, { type: 'error', buttons: ['Riapri', 'Chiudi'], defaultId: 0, cancelId: 1, title: 'MixMafia', message: 'MixMafia si è fermata di nuovo.', detail: 'La libreria e le registrazioni sono al sicuro.' });
+      if (response === 1) return app.quit();
+    }
+    if (!win.isDestroyed()) win.loadFile(PAGE);
   });
   // le pagine MixMafia (accesso, collegamento, pagamento) si aprono in una finestra dentro l'app senza preload privilegiato;
   // gli altri link esterni nel browser predefinito
@@ -41,7 +63,7 @@ function createWindow() {
     const r = dialog.showMessageBoxSync(win, { type: 'warning', buttons: ['Continua a suonare', 'Chiudi'], defaultId: 0, cancelId: 0, title: 'MixMafia', message: 'C\'è musica in onda.', detail: 'Se chiudi MixMafia la musica si ferma.' });
     if (r === 1) e.preventDefault();
   });
-  win.loadFile(path.join(__dirname, 'index.html'));
+  win.loadFile(PAGE);
   // il titolo della pagina non deve coprire il numero di versione (serve per capire se l'app è aggiornata)
   win.on('page-title-updated', (e) => e.preventDefault());
 }
@@ -128,6 +150,7 @@ function pollDrives(quiet) {
 }
 
 app.whenReady().then(() => {
+  if (!first) return;
   // console DJ: consente l'accesso MIDI senza chiedere ogni volta (e i pulsanti "Copia": codice della jam, link, scaletta)
   // 'fileSystem' serve a scrivere il backup nel file appena scelto dall'utente: solo per l'app, non per le pagine del sito
   const allow = new Set(['midi', 'midiSysex', 'clipboard-sanitized-write']);
@@ -141,9 +164,19 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((wc, perm, origin, d) => okPerm(wc, perm, d || {}, origin));
   firstScan = pollDrives(true); setInterval(pollDrives, 3000);
   createWindow();
+  setInterval(listen, 5000);
   setupUpdates();
 });
-// Aggiornamenti: controlla all'avvio e ogni 30 minuti; quando la nuova versione è scaricata chiede se riavviare subito
+// ---------- musica in onda ----------
+// Finché si sente qualcosa (e per un minuto dopo) lo schermo resta acceso e non compaiono finestre sopra il set.
+let heard = 0, awake = null;
+const live = () => Date.now() - heard < 60e3;
+function listen() {
+  if (mainWin && !mainWin.isDestroyed() && mainWin.webContents.isCurrentlyAudible()) heard = Date.now();
+  if (live() === (awake != null)) return;
+  if (awake == null) awake = powerSaveBlocker.start('prevent-display-sleep'); else { powerSaveBlocker.stop(awake); awake = null; }
+}
+// Aggiornamenti: controlla all'avvio e ogni 30 minuti; quando la nuova versione è scaricata, e non c'è musica in onda, chiede se riavviare subito
 // (altrimenti si installa da sola alla chiusura).
 function setupUpdates() {
   if (!autoUpdater || !app.isPackaged) return;
@@ -152,6 +185,7 @@ function setupUpdates() {
   let asked = false;
   autoUpdater.on('update-downloaded', async (info) => {
     if (asked) return; asked = true;
+    for (listen(); live(); listen()) await new Promise((r) => setTimeout(r, 5000));
     const win = mainWin && !mainWin.isDestroyed() ? mainWin : BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && isLocal(w.webContents));
     if (!win) return;
     const { response } = await dialog.showMessageBox(win, {

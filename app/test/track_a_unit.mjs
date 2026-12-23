@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import Module, { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -329,6 +329,9 @@ await test('Backup.okLs valida mmSettings e rifiuta valori malevoli/lunghi', () 
   ctx._SettingsDef = { accent: '#7c5cff', flag: true, n: 3, arr: [] };
   assert.equal(typeof Backup.okLs, 'function');
   assert.equal(Backup.okLs('mmSettings', 'not-json'), null);
+  // il lucchetto della tonalità è salvato come lettere dei deck, non come JSON
+  for (const v of ['', 'A', 'B', 'AB']) assert.equal(Backup.okLs('mmKeylock', v), v);
+  for (const v of ['C', '<b>', null, 3]) assert.equal(Backup.okLs('mmKeylock', v), null);
 });
 
 await test('Backup.lines rifiuta una riga sola oltre il limite', async () => {
@@ -379,8 +382,9 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
         _win: this,
         on: (ev, fn) => this._wcEvents.set(ev, fn),
         setWindowOpenHandler: (fn) => { this._openHandler = fn; },
-        getURL: () => 'file:///app/index.html',
+        getURL: () => pathToFileURL(path.join(appDir, 'electron', 'index.html')).href,
         send: () => {},
+        isCurrentlyAudible: () => false,
       };
       mainWindowInstance = this;
     }
@@ -397,6 +401,7 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
       isPackaged: false,
       commandLine: { appendSwitch() {} },
       whenReady: () => readyPromise,
+      requestSingleInstanceLock: () => true,
       on() {},
       quit() {},
     },
@@ -408,6 +413,7 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
       },
     },
     shell: { openExternal: (u) => openedExternal.push(u) },
+    powerSaveBlocker: { start: () => 1, stop() {} },
     ipcMain: { handle: (ch, fn) => ipcHandlers.set(ch, fn) },
     dialog: {
       showOpenDialog: async () => (pickedDir ? { canceled: false, filePaths: [pickedDir] } : { canceled: true, filePaths: [] }),
@@ -440,9 +446,13 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
     let prevented = false;
     willNav({ preventDefault() { prevented = true; } }, 'https://evil.example');
     assert.equal(prevented, true, 'navigazione esterna non bloccata');
+    // un file lasciato cadere sulla finestra non prende il posto dell'app; ricaricare la pagina si può
     prevented = false;
-    willNav({ preventDefault() { prevented = true; } }, 'file:///app/other.html');
-    assert.equal(prevented, false, 'navigazione file:// bloccata');
+    willNav({ preventDefault() { prevented = true; } }, 'file:///app/brano.mp3');
+    assert.equal(prevented, true, 'un altro file prende il posto della pagina');
+    prevented = false;
+    willNav({ preventDefault() { prevented = true; } }, mainWindowInstance.webContents.getURL() + '#x');
+    assert.equal(prevented, false, 'la pagina non si ricarica');
 
     const winOpen = mainWindowInstance._openHandler;
     const modal = winOpen({ url: 'https://mixmafia.vercel.app/account' });
@@ -460,7 +470,7 @@ await test('electron/main.js: navigazione, windowOpen, permessi e IPC usb:*', as
     assert.equal(jsUrl.action, 'deny');
     assert.equal(openedExternal.length, 1, 'javascript: non doveva chiamare openExternal');
 
-    const localWc = { getURL: () => 'file:///app/index.html', _win: mainWindowInstance };
+    const localWc = { getURL: () => pathToFileURL(path.join(appDir, 'electron', 'index.html')).href, _win: mainWindowInstance };
     const remoteWc = { getURL: () => 'https://mixmafia.vercel.app/account', _win: mainWindowInstance };
     const reqPerm = (wc, perm, d) => {
       let res = null;

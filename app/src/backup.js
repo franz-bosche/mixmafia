@@ -54,6 +54,7 @@ const Backup = {
     const o = {}; for (const k of Object.keys(v)) if (k !== '__proto__') o[k] = this.clean(v[k], this.FREE.has(k)); return o;
   },
   okLs(k, s) {
+    if (k === 'mmKeylock') return /^A?B?$/.test(s) ? s : null; // i deck col lucchetto chiuso, non è JSON
     let v; try { v = this.clean(JSON.parse(s)); } catch (e) { return null; }
     if (k !== 'mmSettings') return JSON.stringify(v);
     const o = {}, same = (x, d) => typeof x === typeof d && Array.isArray(x) === Array.isArray(d), txt = (x) => typeof x !== 'string' || /^[\w#. -]{0,60}$/.test(x);
